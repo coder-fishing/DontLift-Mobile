@@ -24,6 +24,28 @@
   - Inputs: `email` (string), `password` (string).  
   - Success behavior: Authenticates with Firebase, obtains tokens, writes user session to secure local storage.  
   - Failure behavior: Generic `"Invalid email or password"` message.  
+- **Password Reset (Forgot Password):**
+  - Inputs: `email` (string).
+  - Engine: Firebase Authentication
+    (`sendPasswordResetEmail` via Firebase JS SDK).
+  - Entry point: User selects "Forgot Password?"
+    on the Login screen.
+  - Validation: Email is required and must have
+    a valid format.
+  - Success behavior: Display a generic confirmation
+    message without revealing account existence.
+  - Failure behavior:
+    - Invalid email: Display an inline validation error.
+    - Network failure: Display a retryable error.
+    - Too many requests: Display a rate-limit message.
+  - Recovery flow: User opens the email reset link,
+    creates a new password on the Firebase-hosted
+    reset page, and returns to the app to log in.
+  - Security: Password reset links are generated
+    and validated by Firebase Authentication.
+  - Connectivity: Internet connection is required.
+  - Scope: No new backend, deep link, profile write,
+    or admin role change is required.
 - **Token Management & Security:**  
   - Access Token (1-hour validity) and Refresh Token MUST be stored in Expo `SecureStore` (Keychain on iOS, EncryptedSharedPreferences on Android).  
   - `AsyncStorage` plain text storage is strictly PROHIBITED for tokens.  
@@ -363,6 +385,7 @@ Every UI screen MUST implement explicit state rendering across the 5 canonical U
 | Screen | Loading State | Empty State | Error State | Offline State | Syncing State |
 |--------|---------------|-------------|-------------|---------------|---------------|
 | **Auth / Login** | Spinner on button; fields disabled | Blank form with placeholders | Inline form alert: `"Invalid email or password"` | Offline banner: `"Internet connection required to log in"` | N/A |
+| **Auth / Password Reset** | Spinner; submit disabled | Blank email form | Inline validation or request error | Internet connection required | N/A |
 | **Room Lobby (`US-08`)** | Skeleton list of participant slots | Card: `"Waiting for host to start..."` | Modal: `"Room expired or invalid PIN"` | Top banner: `"Reconnecting to room..."` | Badge: `"Syncing members..."` |
 | **Active Focus (`US-09`)** | Sensor initialization overlay | N/A | Alert: `"Accelerometer unavailable on this device"` | Subtitle: `"Tracking offline. Scores sync when reconnected"` | Pulse dot: `"Syncing violations..."` |
 | **Bill Settlement (`US-14`)** | Shimmer cards for calculated shares | Banner: `"Host has not entered bill total yet"` | Toast: `"Failed to calculate shares. Retry"` | Card banner: `"Showing cached bill split"` | Spinner on Host override submit |
@@ -395,6 +418,9 @@ Every UI screen MUST implement explicit state rendering across the 5 canonical U
 - [x] **Persistence:** Local SQLite schemas (including `sessions`, `rooms`, `room_members`, `violation_logs`, `entitlements`) and Firestore document models strictly defined.
 - [x] **Authorization:** RBAC matrix specifies Host vs Member permissions enforced at both Firestore Security Rule and UI layers.
 - [x] **Destructive Actions:** Early Exit, Session Termination, and Host End Session require explicit user interaction confirmation.
+- [x] **Password Reset:** Users can request a password reset link via email.
+- [x] **Password Reset Security:** Account existence is not disclosed.
+- [x] **Password Reset Error Handling:** Invalid email, network failure, and rate-limit errors are handled.
 
 SL-027 (ADR-023): Host confirms each positive current-version share once. Members see read-only Host-confirmed status and the paid share no longer offers a payment QR. Zero shares show No payment due. First confirmation locks bill adjustments; ambiguous commands support explicit retry across navigation.
 
