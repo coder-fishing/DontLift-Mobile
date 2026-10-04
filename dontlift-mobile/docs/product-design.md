@@ -37,7 +37,8 @@ DontLift is designed to solve phone distraction in focus and social contexts thr
 
 ### 2.4 Scope & Deferred Features
 - **Deferred to Post-MVP v1.1:** Social Login (Google, Facebook, Apple). No UI components or stubs for social login are rendered in MVP.
-- **MVP Exclusions:** Self-service password reset email flow and email verification enforcement are excluded for MVP.
+- **MVP Exclusions (original scope):** Self-service password reset email flow and email verification enforcement were excluded for MVP.
+- **Approved update (08/12/2026):** Mobile now includes the password reset email flow approved by the user. It reuses the existing login form style and Firebase Auth, with a generic acknowledgment for existing and unknown email addresses; the reset itself uses Firebase's hosted page. Admin and email verification enforcement are unchanged. See [user guide](user-guide.md#quên-mật-khẩu).
 
 ---
 
