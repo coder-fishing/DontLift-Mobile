@@ -1,5 +1,5 @@
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { createUserWithEmailAndPassword, onAuthStateChanged, signInWithEmailAndPassword, signOut, updateProfile, type Auth } from 'firebase/auth';
+import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile, type Auth } from 'firebase/auth';
 import { connectAuthEmulator } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, type Functions } from 'firebase/functions';
@@ -115,6 +115,7 @@ export function createFirebaseAuthSessionController(current: FirebaseRuntime) {
       return (await signInWithEmailAndPassword(current.auth, email, password)).user;
     },
     signOut: () => signOut(current.auth),
+    sendPasswordResetEmail: (email) => sendPasswordResetEmail(current.auth, email),
   }, createAuthSessionProfileRepository(), {
     async get(uid) {
       if (current.auth.currentUser?.uid !== uid) throw new Error('The active account changed.');
