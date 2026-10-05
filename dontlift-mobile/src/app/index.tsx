@@ -147,6 +147,7 @@ function LoginGate({ state, recoveryUser }: { state: AuthSessionState; recoveryU
         <LoginScreen
           onAuthenticated={() => { void session.refreshProfile(); }}
           onSignIn={session.signIn}
+          onPasswordReset={session.requestPasswordReset}
           onSignOut={session.signOut}
           recoveryUser={recoveryUser}
           canSignOut={state.kind === 'profile-recovery'}
@@ -609,6 +610,7 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
           <LoginScreen
             onAuthenticated={() => { void session.refreshProfile(); }}
             onSignIn={session.signIn}
+            onPasswordReset={session.requestPasswordReset}
             authenticatedProfile={profile}
             onSignOut={session.signOut}
           />

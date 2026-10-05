@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -21,11 +22,13 @@ import type {
   RegistrationFieldErrors,
 } from '../features/auth/auth-validation';
 import type { RegistrationProfile, RegistrationResult, RegistrationUser } from '../features/auth/auth-controller';
-import type { AuthSessionResult } from '../features/auth/auth-session-controller';
+import { PASSWORD_RESET_UNAVAILABLE_MESSAGE, type AuthSessionResult, type PasswordResetResult } from '../features/auth/auth-session-controller';
+import { isValidEmail } from '../features/auth/auth-validation';
 
 interface LoginScreenProps {
   onAuthenticated: () => void;
   onSignIn: (email: string, password: string) => Promise<AuthSessionResult>;
+  onPasswordReset: (email: string) => Promise<PasswordResetResult>;
   recoveryUser?: RegistrationUser;
   authenticatedProfile?: RegistrationProfile;
   onSignOut?: () => Promise<{ kind: 'signed-out' } | { kind: 'failed'; message: string }>;
@@ -44,7 +47,108 @@ function FieldError({ message, color }: { message?: string; color: string }) {
   );
 }
 
-export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authenticatedProfile, onSignOut, canSignOut, formError: initialFormError }: LoginScreenProps) {
+function PasswordResetForm({ initialEmail, onSend, onBack, colors }: {
+  initialEmail: string;
+  onSend: (email: string) => Promise<PasswordResetResult>;
+  onBack: () => void;
+  colors: (typeof Colors)['light' | 'dark'];
+}) {
+  const [email, setEmail] = useState(initialEmail);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<PasswordResetResult | null>(null);
+  const active = useRef(true);
+  const pending = useRef(false);
+
+  const back = useCallback(() => {
+    active.current = false;
+    onBack();
+  }, [onBack]);
+
+  useEffect(() => {
+    active.current = true;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    return () => {
+      active.current = false;
+      subscription.remove();
+    };
+  }, [back]);
+
+  const send = async () => {
+    if (pending.current || !active.current) return;
+    const normalizedEmail = email.trim();
+    if (!isValidEmail(normalizedEmail)) {
+      setResult({ kind: 'failed', reason: 'invalid-email', message: 'Nhập địa chỉ email hợp lệ.' });
+      return;
+    }
+    pending.current = true;
+    setSending(true);
+    setResult(null);
+    try {
+      const next = await onSend(normalizedEmail);
+      if (active.current) setResult(next);
+    } catch {
+      if (active.current) setResult({ kind: 'failed', reason: 'unavailable', message: PASSWORD_RESET_UNAVAILABLE_MESSAGE });
+    } finally {
+      pending.current = false;
+      if (active.current) setSending(false);
+    }
+  };
+
+  const buttonLabel = sending ? 'Đang gửi liên kết' : result?.kind === 'accepted' ? 'Gửi lại liên kết' : 'Gửi liên kết';
+  return (
+    <View style={styles.formCard}>
+      <Text accessibilityRole="header" style={[styles.recoveryTitle, { color: colors.text }]}>Quên mật khẩu?</Text>
+      <Text style={[styles.resetDescription, { color: colors.textSecondary }]}>
+        Nhập email tài khoản. Bạn sẽ đặt mật khẩu mới trên trang Firebase rồi quay lại ứng dụng để đăng nhập.
+      </Text>
+      <View style={styles.inputGroup}>
+        <Text style={[styles.inputLabel, { color: colors.text }]}>Email</Text>
+        <TextInput
+          accessibilityLabel="Email đặt lại mật khẩu"
+          accessibilityHint="Nhập email đã dùng để đăng ký tài khoản"
+          autoComplete="email"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          editable={!sending}
+          value={email}
+          placeholder="name@example.com"
+          placeholderTextColor={colors.textSecondary}
+          returnKeyType="send"
+          onSubmitEditing={() => { void send(); }}
+          onChangeText={(value) => {
+            if (pending.current) return;
+            setEmail(value);
+            setResult(null);
+          }}
+          style={[styles.textInput, { backgroundColor: colors.inputSurface, color: colors.text,
+            borderColor: result?.kind === 'failed' && result.reason === 'invalid-email' ? colors.error : colors.glassBorder }]}
+        />
+      </View>
+      {result ? (
+        <Text accessibilityRole={result.kind === 'failed' ? 'alert' : undefined} accessibilityLiveRegion="polite"
+          style={[styles.resetDescription, { color: result.kind === 'failed' ? colors.error : colors.text }]}>
+          {result.message}
+        </Text>
+      ) : null}
+      <View style={[styles.submitButtonFrame, { backgroundColor: colors.primary, shadowColor: colors.primary }, sending && styles.submitButtonDisabled]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={buttonLabel}
+          accessibilityState={{ disabled: sending, busy: sending }} disabled={sending}
+          onPress={() => { void send(); }} style={({ pressed }) => [styles.submitButton, pressed && styles.pressed]}>
+          {sending ? <ActivityIndicator color={colors.onPrimary} /> : null}
+          <Text style={[styles.submitButtonText, { color: colors.onPrimary }]}>{buttonLabel}</Text>
+        </Pressable>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Quay lại đăng nhập" onPress={back}
+        style={({ pressed }) => [styles.resetLink, pressed && styles.pressed]}>
+        <Text style={[styles.authTabText, { color: colors.authAccent }]}>Quay lại đăng nhập</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export function LoginScreen({ onAuthenticated, onSignIn, onPasswordReset, recoveryUser, authenticatedProfile, onSignOut, canSignOut, formError: initialFormError }: LoginScreenProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = colorScheme === 'dark' ? Colors.dark : Colors.light;
   const controller = useRef<RegistrationController | null>(null);
@@ -62,6 +166,11 @@ export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authentic
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRecovering, setIsRecovering] = useState(Boolean(recoveryUser));
   const [focusedField, setFocusedField] = useState<RegistrationField | null>(null);
+  const [showPasswordReset, setShowPasswordReset] = useState(false);
+
+  if (showPasswordReset && (recoveryUser || authenticatedProfile)) {
+    setShowPasswordReset(false);
+  }
 
   const showResult = useCallback((result: RegistrationResult) => {
     setFieldErrors(result.kind === 'invalid' ? result.fieldErrors : {});
@@ -125,7 +234,7 @@ export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authentic
     setFormError('');
     if (authMode === 'signin') {
       const errors: RegistrationFieldErrors = {};
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = 'Enter a valid email address.';
+      if (!isValidEmail(email)) errors.email = 'Enter a valid email address.';
       if (!password) errors.password = 'Enter a password.';
       if (Object.keys(errors).length > 0) {
         setFieldErrors(errors);
@@ -262,6 +371,11 @@ export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authentic
         </Text>
       </View>
 
+      {showPasswordReset && authMode === 'signin' && !isRecovering && !recoveryUser ? (
+        <View style={[styles.formGlass, { backgroundColor: colors.authFormSurface, borderColor: colors.glassBorder, shadowColor: colors.glassShadow }]}>
+          <PasswordResetForm initialEmail={email} onSend={onPasswordReset} onBack={() => setShowPasswordReset(false)} colors={colors} />
+        </View>
+      ) : <>
       {!isRecovering && (
         <View
           accessibilityRole="tablist"
@@ -382,6 +496,15 @@ export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authentic
           </View>
         )}
 
+        {authMode === 'signin' && !isRecovering && !recoveryUser ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Quên mật khẩu?"
+            accessibilityState={{ disabled: isSubmitting }} disabled={isSubmitting}
+            onPress={() => setShowPasswordReset(true)}
+            style={({ pressed }) => [styles.resetLink, pressed && styles.pressed]}>
+            <Text style={[styles.authTabText, { color: colors.authAccent }]}>Quên mật khẩu?</Text>
+          </Pressable>
+        ) : null}
+
         {authMode === 'signup' && !isRecovering && (
           <View style={styles.inputGroup}>
             <Text style={[styles.inputLabel, { color: colors.text }]}>Confirm Password</Text>
@@ -450,6 +573,7 @@ export function LoginScreen({ onAuthenticated, onSignIn, recoveryUser, authentic
         )}
         </View>
       </View>
+      </>}
       </KeyboardAvoidingView>
     </View>
   );
@@ -483,6 +607,8 @@ const styles = StyleSheet.create({
   formGlass: { borderWidth: 1, borderRadius: 28, overflow: 'hidden', padding: 1, shadowOffset: { width: 0, height: 14 }, shadowOpacity: 0.14, shadowRadius: 30, elevation: 8 },
   formCard: { padding: 19, gap: 15 },
   recoveryTitle: { fontSize: 18, lineHeight: 24, fontWeight: '700' },
+  resetDescription: { fontSize: 14, lineHeight: 21 },
+  resetLink: { minHeight: 48, paddingVertical: 12, justifyContent: 'center', alignItems: 'center' },
   accountTitle: { fontSize: 20, lineHeight: 26, fontWeight: '800' },
   accountValue: { fontSize: 16, lineHeight: 22, fontWeight: '600', marginTop: -8 },
   inputGroup: { gap: 6 },
