@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import * as Crypto from 'expo-crypto';
 import { acceptsBillProgress } from './payment-status-domain';
@@ -13,6 +14,7 @@ import type { RoomLobbySnapshot } from '../rooms/room-listener';
 type BillRepository = ReturnType<typeof createBillRepository>;
 type PaymentRepository = ReturnType<typeof createPaymentStatusRepository>;
 
+/** Chuyển lỗi công bố hoặc điều chỉnh hóa đơn thành thông báo cho người dùng. */
 function billPublishErrorMessage(error: unknown): string {
   if (!(error instanceof BillRepositoryError)) return 'Could not publish the bill split. Reconnect and retry.';
   switch (error.code) {
@@ -26,6 +28,10 @@ function billPublishErrorMessage(error: unknown): string {
   }
 }
 
+/**
+ * Hook quản lý các thao tác hóa đơn trong Group Mode:
+ * công bố, điều chỉnh, xác nhận thanh toán và đồng bộ trạng thái.
+ */
 export function useGroupBillActions({
   snapshot,
   uid,
@@ -45,6 +51,7 @@ export function useGroupBillActions({
   setPublishedBillState: Dispatch<SetStateAction<PublishedBillState>>;
   setListenerRevision: Dispatch<SetStateAction<number>>;
 }) {
+  // Trạng thái xử lý và thông báo lỗi cho giao diện.
   const [committedBill, setCommittedBill] = useState<PublishedBill | null>(null);
   const [isPublishingBill, setIsPublishingBill] = useState(false);
   const [billPublishError, setBillPublishError] = useState<string>();
@@ -52,12 +59,17 @@ export function useGroupBillActions({
   const [paymentError, setPaymentError] = useState<string>();
   const [isApplyingBillOverride, setIsApplyingBillOverride] = useState(false);
   const [billOverrideError, setBillOverrideError] = useState<string>();
+
+  // Lưu request đang chờ để có thể thử lại mà không tạo request trùng.
   const pendingPayment = useRef<MarkPaymentCommand | null>(null);
   const pendingBillCommand = useRef<{ command: CalculateBillCommand; rosterMemberUids: string[] } | null>(null);
   const pendingBillOverride = useRef<{ command: ApplyBillOverridesCommand; rosterMemberUids: string[] } | null>(null);
   const activeBillRoomId = useRef<string | null>(null);
-  const latestBillRevision = useRef<{ roomId: string | null; revision: number; paidCount: number }>({ roomId: null, revision: -1, paidCount: 0 });
+  const latestBillRevision = useRef<{ roomId: string | null; revision: number; paidCount: number }>({
+    roomId: null, revision: -1, paidCount: 0,
+  });
 
+  /** Đặt lại trạng thái và request đang chờ khi chuyển phòng. */
   useEffect(() => {
     activeBillRoomId.current = snapshot?.roomId ?? null;
     latestBillRevision.current = { roomId: activeBillRoomId.current, revision: -1, paidCount: 0 };
@@ -73,8 +85,10 @@ export function useGroupBillActions({
     setIsApplyingBillOverride(false);
   }, [snapshot?.roomId]);
 
+  /** Đồng bộ hóa đơn từ listener và dọn các request đã được xác nhận. */
   useEffect(() => {
     if (publishedBillState.kind === 'published') setCommittedBill(publishedBillState.bill);
+
     if (publishedBillState.kind === 'published' && pendingPayment.current
       && publishedBillState.bill.shares.some(share => share.uid === pendingPayment.current?.memberUid
         && share.paymentStatus === 'MARKED_AS_PAID')) {
@@ -82,26 +96,41 @@ export function useGroupBillActions({
       setIsMarkingPayment(false);
       setPaymentError(undefined);
     }
+
     if (publishedBillState.kind === 'published') pendingBillCommand.current = null;
-    if (publishedBillState.kind === 'published' && pendingBillOverride.current?.command.requestId === publishedBillState.bill.requestId) {
+
+    if (publishedBillState.kind === 'published'
+      && pendingBillOverride.current?.command.requestId === publishedBillState.bill.requestId) {
       pendingBillOverride.current = null;
       setBillOverrideError(undefined);
     }
+
     if (publishedBillState.kind === 'published' && (publishedBillState.bill.billPaidCount ?? 0) > 0) {
       pendingBillOverride.current = null;
       setIsApplyingBillOverride(false);
     }
   }, [publishedBillState]);
 
-  const handlePublishBill = async (totalBillVnd?: number, shareOverrides?: BillShareOverride[], receiptEvidencePath?: string) => {
+  /**
+   * Host công bố hóa đơn sau khi phòng đã chốt điểm.
+   * Tạo request duy nhất, gọi repository và cập nhật hóa đơn đã công bố.
+   */
+  const handlePublishBill = async (
+    totalBillVnd?: number,
+    shareOverrides?: BillShareOverride[],
+    receiptEvidencePath?: string,
+  ) => {
     const room = snapshot;
     const ownMember = room?.members.find(member => member.uid === uid);
+
     if (!room || room.reconciliationStatus !== 'FINALIZED' || ownMember?.role !== 'HOST'
       || ownMember.status !== 'ACTIVE' || isPublishingBill) return;
 
+    // Tạo hoặc tái sử dụng request công bố hóa đơn.
     let pending = pendingBillCommand.current;
     if (!pending) {
       if (totalBillVnd == null) return;
+
       pending = {
         command: {
           version: 1,
@@ -109,7 +138,9 @@ export function useGroupBillActions({
           roomId: room.roomId,
           totalBillVnd,
           ...(receiptEvidencePath ? { receiptEvidencePath } : {}),
-          ...(shareOverrides?.length ? { shareOverrides: [...shareOverrides].sort((a, b) => a.uid.localeCompare(b.uid)) } : {}),
+          ...(shareOverrides?.length
+            ? { shareOverrides: [...shareOverrides].sort((a, b) => a.uid.localeCompare(b.uid)) }
+            : {}),
         },
         rosterMemberUids: room.members
           .filter(member => member.status === 'ACTIVE' || member.status === 'EARLY_EXIT')
@@ -119,46 +150,77 @@ export function useGroupBillActions({
     } else if (pending.command.roomId !== room.roomId
       || (totalBillVnd != null && pending.command.totalBillVnd !== totalBillVnd)
       || (receiptEvidencePath != null && pending.command.receiptEvidencePath !== receiptEvidencePath)
-      || (shareOverrides != null && JSON.stringify([...(pending.command.shareOverrides ?? [])].sort((a, b) => a.uid.localeCompare(b.uid)))
-        !== JSON.stringify([...shareOverrides].sort((a, b) => a.uid.localeCompare(b.uid))))) return;
+      || (shareOverrides != null
+        && JSON.stringify([...(pending.command.shareOverrides ?? [])].sort((a, b) => a.uid.localeCompare(b.uid)))
+          !== JSON.stringify([...shareOverrides].sort((a, b) => a.uid.localeCompare(b.uid))))) return;
 
     setIsPublishingBill(true);
     setBillPublishError(undefined);
+
     try {
       const result = await repository.publish(pending.command, pending.rosterMemberUids);
+
       if (activeBillRoomId.current === pending.command.roomId) {
         pendingBillCommand.current = null;
+
+        // Chỉ nhận kết quả không làm giảm revision hoặc tiến độ thanh toán.
         if (acceptsBillProgress(result, latestBillRevision.current)) {
-          latestBillRevision.current = { roomId: result.roomId, revision: result.billRevision ?? 0, paidCount: result.billPaidCount ?? 0 };
+          latestBillRevision.current = {
+            roomId: result.roomId,
+            revision: result.billRevision ?? 0,
+            paidCount: result.billPaidCount ?? 0,
+          };
           setCommittedBill(result);
           setPublishedBillState({ kind: 'published', bill: result });
         }
       }
     } catch (error) {
-      if (activeBillRoomId.current === pending.command.roomId) setBillPublishError(billPublishErrorMessage(error));
+      if (activeBillRoomId.current === pending.command.roomId) {
+        setBillPublishError(billPublishErrorMessage(error));
+      }
       if (activeBillRoomId.current === pending.command.roomId
-        && error instanceof BillRepositoryError && error.code !== 'unavailable') pendingBillCommand.current = null;
+        && error instanceof BillRepositoryError && error.code !== 'unavailable') {
+        pendingBillCommand.current = null;
+      }
     } finally {
       if (activeBillRoomId.current === pending.command.roomId) setIsPublishingBill(false);
     }
   };
 
+  /** Yêu cầu listener tải lại hóa đơn đã công bố. */
   const handleRetryPublishedBill = () => {
     if (!snapshot) return;
     setListenerRevision(revision => revision + 1);
   };
 
-  const handleApplyBillOverrides = async (overrides?: BillShareOverride[], expectedRevision?: number) => {
+  /**
+   * Host điều chỉnh phần tiền của thành viên khi hóa đơn đã chốt.
+   * Không cho điều chỉnh trong lúc xác nhận thanh toán.
+   */
+  const handleApplyBillOverrides = async (
+    overrides?: BillShareOverride[],
+    expectedRevision?: number,
+  ) => {
     const room = snapshot;
     const ownMember = room?.members.find(member => member.uid === uid);
+
     if (!room || room.reconciliationStatus !== 'FINALIZED' || ownMember?.role !== 'HOST'
       || ownMember.status !== 'ACTIVE' || isApplyingBillOverride || !isOnline
       || pendingPayment.current || isMarkingPayment) return;
+
+    // Giữ nguyên request khi thử lại để tránh áp dụng điều chỉnh trùng.
     let pending = pendingBillOverride.current;
     if (!pending) {
       if (!overrides?.length || expectedRevision == null) return;
+
       pending = {
-        command: { version: 1, requestId: Crypto.randomUUID(), roomId: room.roomId, expectedRevision, overrides },
+        command: {
+          version: 1,
+          requestId: Crypto.randomUUID(),
+          roomId: room.roomId,
+          expectedRevision,
+          overrides,
+        },
         rosterMemberUids: room.members
           .filter(member => member.status === 'ACTIVE' || member.status === 'EARLY_EXIT')
           .map(member => member.uid),
@@ -169,35 +231,60 @@ export function useGroupBillActions({
 
     setIsApplyingBillOverride(true);
     setBillOverrideError(undefined);
+
     try {
       const result = await repository.applyOverrides(pending.command, pending.rosterMemberUids);
+
       if (activeBillRoomId.current === pending.command.roomId) {
         pendingBillOverride.current = null;
         const resultRevision = result.billRevision ?? 0;
+
+        // Cập nhật hóa đơn nếu kết quả không cũ hơn trạng thái đã quan sát.
         if (acceptsBillProgress(result, latestBillRevision.current)) {
-          latestBillRevision.current = { roomId: pending.command.roomId, revision: resultRevision, paidCount: result.billPaidCount ?? 0 };
+          latestBillRevision.current = {
+            roomId: pending.command.roomId,
+            revision: resultRevision,
+            paidCount: result.billPaidCount ?? 0,
+          };
           setCommittedBill(result);
           setPublishedBillState({ kind: 'published', bill: result });
         }
       }
     } catch (error) {
-      if (activeBillRoomId.current === pending.command.roomId) setBillOverrideError(billPublishErrorMessage(error));
+      if (activeBillRoomId.current === pending.command.roomId) {
+        setBillOverrideError(billPublishErrorMessage(error));
+      }
       if (activeBillRoomId.current === pending.command.roomId
-        && error instanceof BillRepositoryError && error.code !== 'unavailable') pendingBillOverride.current = null;
+        && error instanceof BillRepositoryError && error.code !== 'unavailable') {
+        pendingBillOverride.current = null;
+      }
     } finally {
       if (activeBillRoomId.current === pending.command.roomId) setIsApplyingBillOverride(false);
     }
   };
 
-  const handleMarkPayment = async (memberUid?: string, publicationRequestId?: string, expectedRevision?: number) => {
+  /**
+   * Host đánh dấu một thành viên đã thanh toán.
+   * Gọi Payment Repository và yêu cầu đồng bộ lại trạng thái từ Firestore.
+   */
+  const handleMarkPayment = async (
+    memberUid?: string,
+    publicationRequestId?: string,
+    expectedRevision?: number,
+  ) => {
     const room = snapshot;
     const host = room?.members.find(member => member.uid === uid);
-    if (!room || activeBillRoomId.current !== room.roomId || host?.role !== 'HOST' || host.status !== 'ACTIVE'
+
+    if (!room || activeBillRoomId.current !== room.roomId
+      || host?.role !== 'HOST' || host.status !== 'ACTIVE'
       || room.reconciliationStatus !== 'FINALIZED' || !isOnline || isMarkingPayment
       || pendingBillOverride.current || isApplyingBillOverride) return;
+
+    // Tạo request xác nhận và giữ lại để thử lại khi mất kết nối.
     let command = pendingPayment.current;
     if (!command) {
       if (!memberUid || !publicationRequestId || expectedRevision == null) return;
+
       command = {
         version: 1,
         requestId: Crypto.randomUUID(),
@@ -208,22 +295,38 @@ export function useGroupBillActions({
         expectedRevision,
       };
       pendingPayment.current = command;
-    } else if (command.roomId !== room.roomId || (memberUid && command.memberUid !== memberUid)) return;
+    } else if (command.roomId !== room.roomId
+      || (memberUid && command.memberUid !== memberUid)) return;
+
     const pending = command;
     setIsMarkingPayment(true);
     setPaymentError(undefined);
+
     try {
+      // Repository thực hiện Firestore Transaction để ghi nhận thanh toán.
       await paymentRepository.markPaid(pending, isOnline);
-      if (activeBillRoomId.current === pending.roomId && pendingPayment.current?.requestId === pending.requestId) {
+
+      if (activeBillRoomId.current === pending.roomId
+        && pendingPayment.current?.requestId === pending.requestId) {
         setListenerRevision(revision => revision + 1);
       }
     } catch (error) {
-      if (activeBillRoomId.current !== pending.roomId || pendingPayment.current?.requestId !== pending.requestId) return;
+      if (activeBillRoomId.current !== pending.roomId
+        || pendingPayment.current?.requestId !== pending.requestId) return;
+
       const code = error instanceof PaymentStatusError ? error.code : 'unavailable';
-      setPaymentError(code === 'unavailable' ? 'Could not confirm the result. Reconnect and retry the saved request.'
-        : code === 'failed-precondition' || code === 'already-exists' ? 'The bill or payment status changed. Refresh and review it before confirming again.'
-          : code === 'permission-denied' ? 'Payment confirmation was denied. Check the Host role and deployed Firestore Rules.'
-            : 'The payment could not be confirmed. Refresh the bill and try again.');
+
+      setPaymentError(
+        code === 'unavailable'
+          ? 'Could not confirm the result. Reconnect and retry the saved request.'
+          : code === 'failed-precondition' || code === 'already-exists'
+            ? 'The bill or payment status changed. Refresh and review it before confirming again.'
+            : code === 'permission-denied'
+              ? 'Payment confirmation was denied. Check the Host role and deployed Firestore Rules.'
+              : 'The payment could not be confirmed. Refresh the bill and try again.',
+      );
+
+      // Chỉ giữ request khi chưa xác định được kết quả do lỗi kết nối.
       if (code !== 'unavailable') {
         pendingPayment.current = null;
         setListenerRevision(revision => revision + 1);
@@ -233,6 +336,7 @@ export function useGroupBillActions({
     }
   };
 
+  // Trả về dữ liệu và các hàm xử lý để màn hình Group Mode sử dụng.
   return {
     committedBill, pendingPayment, pendingBillCommand, pendingBillOverride,
     activeBillRoomId, latestBillRevision,

@@ -36,6 +36,7 @@ export function useReceiptEvidence({
   const [scanError, setScanError] = useState<string>();
   const scanBusy = useRef(false);
 
+  /** Tải ảnh chứng từ đã lưu để màn hình hiển thị. */
   useEffect(() => {
     let active = true;
     setImageSource(undefined);
@@ -49,10 +50,12 @@ export function useReceiptEvidence({
     return () => { active = false; };
   }, [roomId, confirmedEvidencePath, getReceiptEvidenceImageSource]);
 
+  /** Xóa ảnh đã tải lên; lỗi xóa không làm gián đoạn luồng nhập bill. */
   const deleteEvidence = (path: string) => {
     void onDeleteReceiptEvidence?.(roomId, path).catch(() => undefined);
   };
 
+  /** Kiểm tra ảnh rồi gửi đi quét để nhận diện số tiền trên hóa đơn. */
   const scanAsset = async (asset: ImagePicker.ImagePickerAsset | undefined) => {
     if (!asset || scanBusy.current) return;
     const extension = asset.fileName?.split('.').pop()?.toLowerCase();
@@ -86,6 +89,7 @@ export function useReceiptEvidence({
     }
   };
 
+  /** Mở camera để chụp hóa đơn và chuyển ảnh sang bước quét. */
   const captureReceipt = async () => {
     setScanError(undefined);
     try {
@@ -101,6 +105,7 @@ export function useReceiptEvidence({
     }
   };
 
+  /** Mở thư viện ảnh để chọn hóa đơn và chuyển ảnh sang bước quét. */
   const selectReceipt = async () => {
     setScanError(undefined);
     try {
@@ -111,6 +116,7 @@ export function useReceiptEvidence({
     }
   };
 
+  /** Xác nhận số tiền, tải ảnh lên làm chứng từ và điền số tiền vào bill. */
   const acceptAmount = async (amount: number) => {
     if (!previewUri || !previewMimeType) {
       setEvidenceError('The receipt image is no longer available. Select it again to save evidence.');
@@ -134,6 +140,7 @@ export function useReceiptEvidence({
     }
   };
 
+  /** Dùng số tiền nhận diện được nhưng tiếp tục mà không lưu ảnh chứng từ. */
   const continueWithoutEvidence = () => {
     setBillInput(String(scanResult?.suggested_amount ?? scanResult?.amount ?? ''));
     setSubmitted(false);
@@ -143,6 +150,7 @@ export function useReceiptEvidence({
     setEvidenceError(undefined);
   };
 
+  /** Từ chối ảnh hiện tại, xóa chứng từ đã tải lên và xóa kết quả quét. */
   const rejectReceipt = () => {
     if (evidencePath) deleteEvidence(evidencePath);
     setEvidencePath(undefined);

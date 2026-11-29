@@ -1,3 +1,4 @@
+// Lấy danh sách bank
 export type BankOption = {
   name: string;
   shortName: string;

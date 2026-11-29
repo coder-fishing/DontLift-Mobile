@@ -13,6 +13,7 @@ export type ReceiptScanResult = {
   timings_ms: Record<string, number>;
 };
 
+// Gọi API quét hóa đơn để nhận diện số tiền. Nếu có lỗi, ném ra Error với message thích hợp để hiển thị cho người dùng.
 const supportedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function localOcrUrl(baseUrl = process.env.EXPO_PUBLIC_RECEIPT_SCAN_API_URL?.trim() ?? ''): string | null {
