@@ -33,10 +33,9 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { createSettingsRepository } from '../features/settings/settings-repository';
 import { createFeedbackService } from '../features/settings/feedback-service';
 import { nativeFeedbackAdapters } from '../features/settings/native-feedback';
-import { createGroupHistoryRepository, type GroupActionableSession } from '../features/history/group-history-repository';
+import { createGroupHistoryRepository } from '../features/history/group-history-repository';
 import { createSoloHistoryRepository } from '../features/history/solo-history-repository';
 import { GroupLobbyScreen } from '../screens/GroupLobbyScreen';
-import { useGroupLobbyDashboard } from '../features/history/use-group-lobby-dashboard';
 import { useGroupHistorySync } from '../features/history/use-group-history-sync';
 import { createLobbyLeaveRepository } from '../features/rooms/lobby-leave-repository';
 import { GroupActiveScreen } from '../screens/GroupActiveScreen';
@@ -54,10 +53,8 @@ import type { RegistrationProfile, RegistrationUser } from '../features/auth/aut
 import type { AuthSessionState } from '../features/auth/auth-session-controller';
 import { getConfiguredFirebaseRuntime } from '../features/auth/firebase-adapters';
 import { getLocalDatabase } from '../features/local/database';
-import { createRoomRepository, type CreatedRoom, type JoinedRoom } from '../features/rooms/room-repository';
-import { useRoomEntry } from '../features/rooms/use-room-entry';
-import { useRoomStart } from '../features/rooms/use-room-start';
-import { useRoomLobbyMembership } from '../features/rooms/use-room-lobby-membership';
+import { createRoomRepository } from '../features/rooms/room-repository';
+import { useGroupLobbyRuntime } from '../features/rooms/use-group-lobby-runtime';
 import { useRoomCompletionActions } from '../features/rooms/use-room-completion-actions';
 import { useRoomVotingActions } from '../features/rooms/use-room-voting-actions';
 import { useGroupSessionRuntime } from '../features/rooms/use-group-session-runtime';
@@ -67,8 +64,8 @@ import { useEarlyExitCutoffRetry } from '../features/rooms/use-early-exit-cutoff
 import { useGroupLifecycleCleanup } from '../features/rooms/use-group-lifecycle-cleanup';
 import { useRoomLobbySubscription } from '../features/rooms/use-room-lobby-subscription';
 import { useCachedRoomRestore } from '../features/rooms/use-cached-room-restore';
-import { useGroupBillActions } from '../features/settlement/use-group-bill-actions';
-import { listenToOwnRoomRemoval, type RoomLobbyState, type RoomLobbySnapshot } from '../features/rooms/room-listener';
+import { useGroupSettlementRuntime } from '../features/settlement/use-group-settlement-runtime';
+import { listenToOwnRoomRemoval } from '../features/rooms/room-listener';
 import { createGroupViolationRepository } from '../features/rooms/group-violation-repository';
 import { useCompletedGroupViolationSync } from '../features/rooms/use-completed-group-violation-sync';
 import { createGroupCaptureWorkTracker } from '../features/rooms/group-capture-work';
@@ -76,7 +73,7 @@ import { createEarlyExitRepository, type EarlyExitRequest } from '../features/ro
 import { useRoomRequestSubscriptions } from '../features/rooms/use-room-request-subscriptions';
 import { createTerminationVoteRepository } from '../features/rooms/termination-vote-repository';
 import { createRoomCompletionRepository } from '../features/rooms/room-completion-repository';
-import { createSettlementDetailsRepository, type SettlementDetailsState } from '../features/settlement/settlement-details-repository';
+import { createSettlementDetailsRepository } from '../features/settlement/settlement-details-repository';
 import { createBankDirectoryRepository } from '../features/settlement/bank-directory';
 import { createBankAppDirectoryRepository } from '../features/bank-transfer/bank-app-directory';
 import { createReceiptScanApi } from '../features/settlement/receipt-scan-api';
@@ -84,11 +81,7 @@ import { createReceiptEvidenceApi } from '../features/settlement/receipt-evidenc
 import { createProfileRepository } from '../features/profile/profile-repository';
 import { useCanonicalProfile } from '../features/profile/use-canonical-profile';
 import { createBillRepository } from '../features/settlement/bill-repository';
-import { createPaymentStatusRepository } from '../features/settlement/payment-status-repository';
-import { acceptsBillProgress } from '../features/settlement/payment-status-domain';
-import { listenToPublishedBill, type PublishedBillState } from '../features/settlement/published-bill-listener';
-import { billPublicationKey, shouldOpenPublishedBillForMember } from '../features/settlement/published-bill-navigation';
-import { selectPublishedBillState } from '../features/settlement/published-bill-state';
+import { usePublishedBillNavigation } from '../features/settlement/use-published-bill-navigation';
 import { shouldTrackGroupConnectivity } from '../features/settlement/group-connectivity';
 import { createRoomLivenessRepository } from '../features/rooms/room-liveness-repository';
 import type { TerminationVoteState } from '../features/rooms/termination-vote-listener';
@@ -233,94 +226,36 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
   const [currentScreen, setCurrentScreen] = useState<ScreenId>('02-solo-select');
   const [groupHistoryInitialRoomId, setGroupHistoryInitialRoomId] = useState<string>();
   const settingsReturnScreen = useRef<ScreenId>('02-solo-select');
-  const [createdRoom, setCreatedRoom] = useState<CreatedRoom | null>(null);
-  const restoredGroupRoomId = useRef<string | null>(null);
   const terminalRoomCleanupInFlight = useRef(new Set<string>());
   const groupLifecycleCutoffs = useRef(new Map<string, number>());
-  const [joinedRoom, setJoinedRoom] = useState<JoinedRoom | null>(null);
-  const [roomLobbyState, setRoomLobbyState] = useState<RoomLobbyState | null>(null);
   const [groupTimerSeconds, setGroupTimerSeconds] = useState(0);
   const [groupDetection, setGroupDetection] = useState<ForegroundDetectionViewState>(INITIAL_DETECTION_STATE);
   const [groupIsOnline, setGroupIsOnline] = useState(false);
   const [groupSyncMessage, setGroupSyncMessage] = useState<string>();
   const [groupSyncPendingCount, setGroupSyncPendingCount] = useState(0);
-  const pendingGroupActionDestination = useRef<{ roomId: string; action: GroupActionableSession['action'] } | null>(null);
-  const leavingLobby = useRef(false);
-  const kickingLobby = useRef(false);
-  const lobbyActionBusyRefs = useMemo(() => ({ leaving: leavingLobby, removing: kickingLobby }), []);
   const [openEarlyExitRequests, setOpenEarlyExitRequests] = useState<EarlyExitRequest[]>([]);
   const [terminationVoteState, setTerminationVoteState] = useState<TerminationVoteState>({ vote: null, ownBallot: null, error: false });
   const earlyExitCleanupInFlight = useRef(new Set<string>());
   const groupCaptureWork = useRef(new Map<string, ReturnType<typeof createGroupCaptureWorkTracker>>());
-  const roomEntry = useRoomEntry({
-    repository: roomRepository,
-    displayName: profile.displayName,
+  const {
+    roomEntry, roomStart, lobbyMembership, lobbyDashboard, openActionableGroupSession,
+    joinedRoom, lobbyRoom, roomLobbyState, restoredGroupRoomId, pendingGroupActionDestination,
+    setCreatedRoom, setJoinedRoom, setRoomLobbyState,
+  } = useGroupLobbyRuntime({
+    profile,
+    roomRepository,
+    lobbyLeaveRepository,
+    groupHistoryRepository,
+    currentScreen,
     setCurrentScreen,
-    setCreatedRoom,
-    setJoinedRoom,
-    restoredRoomId: restoredGroupRoomId,
-    createRequestId: Crypto.randomUUID,
+    setGroupHistoryInitialRoomId,
   });
-  const lobbyRoom = joinedRoom ?? createdRoom;
   const votingActions = useRoomVotingActions({
     roomId: lobbyRoom?.roomId,
     earlyExitRepository,
     terminationVoteRepository,
     terminationVoteState,
   });
-  const roomStart = useRoomStart(roomRepository, lobbyRoom?.roomId, () => leavingLobby.current || kickingLobby.current);
-  const lobbyMembership = useRoomLobbyMembership({
-    roomId: lobbyRoom?.roomId,
-    roomState: roomLobbyState,
-    uid: profile.uid,
-    isStartingRoom: roomStart.isStartingRoom,
-    repository: lobbyLeaveRepository,
-    busyRefs: lobbyActionBusyRefs,
-    onLeft: roomId => {
-      setCreatedRoom(current => current?.roomId === roomId ? null : current);
-      setJoinedRoom(current => current?.roomId === roomId ? null : current);
-      setRoomLobbyState(null);
-      lobbyMembership.clearRemoveError();
-      roomEntry.clearPendingRoomCommands();
-      roomStart.clearPendingStart();
-      setCurrentScreen('05-group-lobby');
-    },
-  });
-  const lobbyDashboard = useGroupLobbyDashboard({
-    repository: groupHistoryRepository,
-    uid: profile.uid,
-    isPremium: profile.isPremium,
-    shouldLoad: currentScreen === '05-group-lobby' && !lobbyRoom,
-  });
-
-  const openActionableGroupSession = useCallback(async (selected: GroupActionableSession) => {
-    lobbyDashboard.setActionableErrorMessage(undefined);
-    pendingGroupActionDestination.current = null;
-    try {
-      const current = await groupHistoryRepository.readActionableSession(profile.uid, selected.roomId);
-      if (!current) throw new Error('This session no longer needs attention. The list has been refreshed.');
-      const room = await roomRepository.loadMemberRoom(selected.roomId,
-        current.action === 'RESUME_SESSION' ? 'ACTIVE' : 'COMPLETED');
-      if (current.action === 'AWAITING_CONFIRMATION') {
-        setGroupHistoryInitialRoomId(current.roomId);
-        setCurrentScreen('15-group-history');
-        return;
-      }
-      pendingGroupActionDestination.current = { roomId: current.roomId, action: current.action };
-      restoredGroupRoomId.current = current.roomId;
-      setRoomLobbyState(null);
-      setJoinedRoom(null);
-      setCreatedRoom(room);
-      setCurrentScreen('05-group-lobby');
-    } catch (error) {
-      const message = error instanceof Error && error.message.startsWith('This session')
-        ? error.message : 'Could not open this session. It may have changed or your membership may no longer be active.';
-      lobbyDashboard.setActionableErrorMessage(message);
-      void lobbyDashboard.loadActionableSessions();
-    }
-  }, [groupHistoryRepository, lobbyDashboard.loadActionableSessions, lobbyDashboard.setActionableErrorMessage, profile.uid, roomRepository]);
-
-
   const { reconcileLifecycleAtCutoff: reconcileGroupLifecycleAtCutoff, runEarlyExitCutoffCleanup } = useGroupLifecycleCleanup({
     backgroundRecovery,
     violationRepository: groupViolationRepository,
@@ -460,71 +395,26 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
     if (pending.action === 'SET_UP_BILL' || pending.action === 'REVIEW_PAYMENTS') setCurrentScreen('07-bill-allocation');
   }, [currentScreen, groupSummarySnapshot?.roomId, groupSummarySnapshot?.reconciliationStatus]);
   const [settlementDetailsMode, setSettlementDetailsMode] = useState<'host' | 'member'>('member');
-  const [paymentDetailsState, setPaymentDetailsState] = useState<SettlementDetailsState>({ kind: 'loading' });
-  const [paymentDetailsRevision, setPaymentDetailsRevision] = useState(0);
-  const [publishedBillState, setPublishedBillState] = useState<PublishedBillState>({ kind: 'loading' });
-  const [billListenerRevision, setBillListenerRevision] = useState(0);
-  const paymentStatusRepository = useMemo(() => createPaymentStatusRepository({
-    firestore: roomRuntime.firestore, auth: roomRuntime.auth,
-  }), [roomRuntime.firestore, roomRuntime.auth]);
-  const autoOpenedBillPublications = useRef(new Set<string>());
-
-  const billActions = useGroupBillActions({
+  const settlementRuntime = useGroupSettlementRuntime({
+    firestore: roomRuntime.firestore,
+    auth: roomRuntime.auth,
     snapshot: groupSummarySnapshot,
     uid: profile.uid,
     isOnline: groupIsOnline,
-    repository: billRepository,
-    paymentRepository: paymentStatusRepository,
-    publishedBillState,
-    setPublishedBillState,
-    setListenerRevision: setBillListenerRevision,
+    isPaymentScreenActive: currentScreen === '08-vietqr-settlement',
+    billRepository,
+    settlementDetailsRepository,
+  });
+  const { billActions, billScreenState, publishedBillState, paymentDetailsState, refreshSettlement } = settlementRuntime;
+  const openPublishedBill = useCallback(() => setCurrentScreen('07-bill-allocation'), []);
+  usePublishedBillNavigation({
+    state: publishedBillState,
+    roomId: groupSummarySnapshot?.roomId,
+    role: groupSummarySnapshot?.members.find(member => member.uid === profile.uid)?.role,
+    currentScreen,
+    onOpenBill: openPublishedBill,
   });
 
-  useEffect(() => {
-    if (!groupSummarySnapshot || groupSummarySnapshot.reconciliationStatus !== 'FINALIZED') {
-      setPublishedBillState({ kind: 'loading' });
-      return undefined;
-    }
-    setPublishedBillState({ kind: 'loading' });
-    const roomId = groupSummarySnapshot.roomId;
-    return listenToPublishedBill(roomRuntime.firestore, roomId, state => {
-      if (billActions.activeBillRoomId.current !== roomId) return;
-      if (state.kind === 'published') {
-        const revision = state.bill.billRevision ?? 0;
-        const latest = billActions.latestBillRevision.current;
-        if (!acceptsBillProgress(state.bill, latest)) return;
-        billActions.latestBillRevision.current = { roomId, revision, paidCount: state.bill.billPaidCount ?? 0 };
-      }
-      setPublishedBillState(state);
-    });
-  }, [groupSummarySnapshot?.roomId, groupSummarySnapshot?.reconciliationStatus, roomRuntime.firestore, billListenerRevision,
-    billActions.activeBillRoomId, billActions.latestBillRevision]);
-
-  useEffect(() => {
-    const ownMember = groupSummarySnapshot?.members.find(member => member.uid === profile.uid);
-    if (publishedBillState.kind === 'published' && publishedBillState.bill.roomId === groupSummarySnapshot?.roomId
-      && shouldOpenPublishedBillForMember(publishedBillState, ownMember?.role, currentScreen, autoOpenedBillPublications.current)) {
-      // Chỉ tự mở một lần cho mỗi publication; nút Back phải giữ Member ở summary.
-      autoOpenedBillPublications.current.add(billPublicationKey(publishedBillState.bill));
-      setCurrentScreen('07-bill-allocation');
-    }
-  }, [publishedBillState, groupSummarySnapshot, profile.uid, currentScreen]);
-
-  const billScreenState = selectPublishedBillState(publishedBillState, billActions.committedBill, groupSummarySnapshot?.roomId);
-  useEffect(() => {
-    if (currentScreen !== '08-vietqr-settlement') return undefined;
-    setPaymentDetailsState({ kind: 'loading' });
-    const ownMember = groupSummarySnapshot?.members.find(member => member.uid === profile.uid);
-    if (!groupSummarySnapshot || groupSummarySnapshot.reconciliationStatus !== 'FINALIZED'
-      || !ownMember || !['ACTIVE', 'EARLY_EXIT'].includes(ownMember.status)) return undefined;
-    let active = true;
-    const stop = settlementDetailsRepository.listen(groupSummarySnapshot.roomId, state => {
-      if (active) setPaymentDetailsState(state);
-    });
-    return () => { active = false; stop(); };
-  }, [currentScreen, groupSummarySnapshot?.roomId, groupSummarySnapshot?.reconciliationStatus,
-    groupSummarySnapshot?.members.find(member => member.uid === profile.uid)?.status,
-    profile.uid, settlementDetailsRepository, paymentDetailsRevision]);
   const ownGroupRoomMember = groupRoomSnapshot?.members.find(member => member.uid === profile.uid);
   const groupCaptureRoomSnapshot = ownGroupRoomMember?.status === 'ACTIVE' ? groupRoomSnapshot : null;
 
@@ -905,11 +795,7 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
             actorUid={profile.uid} member={groupSummarySnapshot.members.find(member => member.uid === profile.uid)}
             billState={billScreenState} detailsState={paymentDetailsState} isOnline={groupIsOnline} bankDirectory={settlementBankDirectory}
             bankAppDirectory={settlementBankAppDirectory}
-            onRefresh={() => {
-              setPaymentDetailsState({ kind: 'loading' });
-              setPaymentDetailsRevision(revision => revision + 1);
-              setBillListenerRevision(revision => revision + 1);
-            }}
+            onRefresh={refreshSettlement}
             onBack={() => setCurrentScreen('07-bill-allocation')} />
         )}
 
