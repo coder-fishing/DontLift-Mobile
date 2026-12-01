@@ -9,33 +9,44 @@ import type { FeedbackAdapters } from "./feedback-service";
 let violationPlayer: AudioPlayer | null = null;
 let endSessionPlayer: AudioPlayer | null = null;
 let audioModeReady: Promise<void> | null = null;
+let endSessionPlayback: AbortController | null = null;
 
-async function playTimes(player: AudioPlayer, playCount: number): Promise<void> {
+async function playTimes(player: AudioPlayer, playCount: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
   player.loop = false;
   await player.seekTo(0);
+  if (signal?.aborted) return;
 
   await new Promise<void>((resolve) => {
     let completedPlays = 0;
     let handlingCompletion = false;
     const subscription = player.addListener("playbackStatusUpdate", (status) => {
-      if (!status.didJustFinish || handlingCompletion) return;
+      if (signal?.aborted || !status.didJustFinish || handlingCompletion) return;
       handlingCompletion = true;
       completedPlays += 1;
 
       if (completedPlays >= playCount) {
-        subscription.remove();
-        resolve();
+        finish();
         return;
       }
 
       void player.seekTo(0).then(() => {
+        if (signal?.aborted) return;
         handlingCompletion = false;
         player.play();
       }).catch(() => {
-        subscription.remove();
-        resolve();
+        finish();
       });
     });
+    const finish = () => {
+      subscription.remove();
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    };
+    const cancel = () => {
+      try { player.pause(); } finally { finish(); }
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
     player.play();
   });
 }
@@ -56,16 +67,29 @@ async function playViolationBeep(): Promise<void> {
 }
 
 async function playEndSessionRing(): Promise<void> {
-  audioModeReady ??= setAudioModeAsync({
-    playsInSilentMode: true,
-    interruptionMode: "mixWithOthers",
-  });
+  stopEndSessionSound();
+  const playback = new AbortController();
+  endSessionPlayback = playback;
+  try {
+    audioModeReady ??= setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: "mixWithOthers",
+    });
 
-  await audioModeReady;
-  endSessionPlayer ??= createAudioPlayer(
-    require("../../../assets/audio/sound_1_drop_ring.mp3"),
-  );
-  await playTimes(endSessionPlayer, 3);
+    await audioModeReady;
+    if (playback.signal.aborted) return;
+    endSessionPlayer ??= createAudioPlayer(
+      require("../../../assets/audio/sound_1_drop_ring.mp3"),
+    );
+    await playTimes(endSessionPlayer, 3, playback.signal);
+  } finally {
+    if (endSessionPlayback === playback) endSessionPlayback = null;
+  }
+}
+
+export function stopEndSessionSound(): void {
+  endSessionPlayback?.abort();
+  endSessionPlayback = null;
 }
 
 export const nativeFeedbackAdapters: FeedbackAdapters = {

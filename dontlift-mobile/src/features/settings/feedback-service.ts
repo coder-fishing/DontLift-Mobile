@@ -11,7 +11,7 @@ export function createFeedbackService(settings: Pick<SettingsRepository, 'getFee
     async notifySoloSessionCompleted(): Promise<void> {
       try {
         // The completion ring is separate from the optional violation beep setting.
-        await Promise.resolve().then(() => adapters.playEndSessionSound?.()).catch(() => undefined);
+        await adapters.playEndSessionSound?.();
       } catch {
         // Audio/settings lỗi không được ảnh hưởng kết quả session đã lưu.
       }
