@@ -246,6 +246,8 @@ function createRoomWorkQueue() {
             }
             const existingEndedAtUtcMs = row.ended_at === null ? input.endedAtUtcMs : Date.parse(row.ended_at);
             if (!Number.isFinite(existingEndedAtUtcMs)) continue;
+            // Nếu máy nhận End muộn, chỉ tính vi phạm đến lúc phòng kết thúc trên server.
+            // Phần thời gian đồng hồ vẫn chạy sau mốc End không tính vào thời gian phạt.
             const endedAtUtcMs = Math.min(existingEndedAtUtcMs, input.endedAtUtcMs);
             const durationSeconds = Math.floor((endedAtUtcMs - startedAtUtcMs) / 1_000);
             const result = await tx.runAsync(

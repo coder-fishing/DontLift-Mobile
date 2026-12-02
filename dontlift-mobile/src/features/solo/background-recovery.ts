@@ -88,7 +88,8 @@ export async function beginBackgroundCandidate(
     }
 
     candidateId = dependencies.createId();
-    // Candidate được commit ngay ở callback AppState để còn có thể đối chiếu sau khi process bị dừng.
+    // Lưu bền thời điểm app ra nền, đồng hồ monotonic và mã tiến trình để phục hồi khi app quay lại.
+    // Nếu hệ điều hành kill app trước khi transaction này commit, không thể bảo đảm giữ được mốc.
     await transaction.runAsync(
       `INSERT INTO lifecycle_candidates (
          id, session_id, user_id, transition_at_utc_ms, transition_at_monotonic_ms,
@@ -145,7 +146,8 @@ export async function reconcileBackgroundCandidate(
     // Monotonic đo thời gian thật trong process; so với UTC để phát hiện đồng hồ hệ thống bị chỉnh.
     const sameProcess = candidate.process_instance_id === dependencies.processInstanceId;
     if (!sameProcess) {
-      // Sau khi process khởi động lại, Expo Go không còn mốc monotonic cũ để xác minh UTC.
+      // App đã khởi động lại nên Expo Go không còn đồng hồ monotonic của tiến trình cũ để xác minh thời lượng.
+      // Đánh dấu cần xem xét, không tự cộng điểm từ thời gian UTC có thể bị chỉnh trên thiết bị.
       await resolveCandidate(transaction, candidate.id, 'NEEDS_REVIEW', nowUtcMs);
       result = 'needs-review';
       return;
@@ -166,6 +168,7 @@ export async function reconcileBackgroundCandidate(
     }
     const elapsedMs = elapsedMonotonicMs;
     if (elapsedMs < BACKGROUND_GRACE_PERIOD_MS) {
+      // Người dùng quay lại trong 3 giây ân hạn nên hủy mốc, không ghi vi phạm.
       await resolveCandidate(transaction, candidate.id, 'CANCELLED', nowUtcMs);
       result = 'cancelled';
       return;

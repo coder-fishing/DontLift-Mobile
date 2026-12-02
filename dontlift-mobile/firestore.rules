@@ -1896,6 +1896,7 @@ service cloud.firestore {
 
     // Exact get tra PIN được phép cho user đăng nhập; collection listing vẫn bị chặn.
     match /roomPins/{pin} {
+      // Chống trùng mã phòng: chỉ tạo reservation khi PIN chưa tồn tại.
       allow create: if signedIn()
         && pin.matches('^[0-9]{8}$')
         && request.resource.data.keys().hasAll(['roomId', 'hostId', 'createdAt'])
@@ -1909,6 +1910,7 @@ service cloud.firestore {
           getAfter(usagePath(request.auth.uid)).data.lastRequestId
         );
       allow get: if signedIn() && pin.matches('^(?:[0-9]{4}|[0-9]{8})$');
+      // set vào PIN đã tồn tại là update nên bị chặn; không được ghi đè phòng giữ mã này.
       allow list, update, delete: if false;
     }
 

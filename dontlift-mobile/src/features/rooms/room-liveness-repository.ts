@@ -108,6 +108,8 @@ export function createRoomLivenessRepository(dependencies: { firestore: Firestor
             livenessAt.nanoseconds,
           );
           // Không dùng giờ thiết bị để quyết định; Rules từ chối nếu server chưa qua cutoff.
+          // Host (chủ phòng) mất heartbeat quá 15 phút thì client online thử đổi ACTIVE -> ABORTED.
+          // Không xóa phòng; nếu mọi app đều tắt/offline thì phải chờ client kết nối lại để cập nhật.
           transaction.update(roomRef, {
             status: 'ABORTED',
             endedAt: cutoff,
