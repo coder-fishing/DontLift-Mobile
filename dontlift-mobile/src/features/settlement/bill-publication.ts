@@ -37,7 +37,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
         throw new BillRepositoryError('invalid-argument');
       }
       // Chừa hai write cho metadata của room và receipt trong giới hạn 500 writes/transaction.
-      if (rosterMemberUids.length > 498) throw new BillRepositoryError('failed-precondition');
+      if (rosterMemberUids.length > 498) throw new BillRepositoryError('too-many-room-members');
 
       const roomRef = doc(dependencies.firestore, 'rooms', command.roomId);
       const hostRef = doc(dependencies.firestore, 'rooms', command.roomId, 'members', actor.uid);
@@ -89,7 +89,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
             for (let index = 0; index < memberSnapshots.length; index += 1) {
               const member = memberSnapshots[index];
               if (!member.exists() || !['ACTIVE', 'EARLY_EXIT'].includes(member.data().status)) {
-                throw new BillRepositoryError('failed-precondition');
+                throw new BillRepositoryError('room-member-inactive');
               }
               frozenMembers.push({ uid: uidBatch[index], penaltyScore: member.data().penaltyScore });
             }
@@ -116,12 +116,14 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
           }
 
           if (room.status !== 'COMPLETED' || room.reconciliationStatus !== 'FINALIZED'
-            || !(room.endedAt instanceof Timestamp) || !detailSnapshot.exists()
-            || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
-            throw new BillRepositoryError('failed-precondition');
+            || !(room.endedAt instanceof Timestamp)) {
+            throw new BillRepositoryError('room-not-finalized');
+          }
+          if (!detailSnapshot.exists() || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
+            throw new BillRepositoryError('host-payment-details-missing');
           }
           if (!Number.isSafeInteger(room.participantCount) || rosterMemberUids.length !== room.participantCount) {
-            throw new BillRepositoryError('failed-precondition');
+            throw new BillRepositoryError('room-member-count-mismatch');
           }
 
           const members = frozenMembers;
@@ -133,7 +135,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
           const sortedUids = result.shares.map(share => share.uid).sort((a, b) => a.localeCompare(b));
           const expectedUids = [...rosterMemberUids].sort((a, b) => a.localeCompare(b));
           if (sortedUids.length !== expectedUids.length || sortedUids.some((uid, index) => uid !== expectedUids[index])) {
-            throw new BillRepositoryError('failed-precondition');
+            throw new BillRepositoryError('room-member-count-mismatch');
           }
 
           if (preparationSnapshot.exists()) {
@@ -145,7 +147,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
               || preparation.sumShareVnd !== result.sumShareVnd || !Array.isArray(preparation.shareUids)
               || preparation.shareUids.length !== sortedUids.length
               || preparation.shareUids.some((uid: unknown, index: number) => uid !== sortedUids[index])) {
-              throw new BillRepositoryError('failed-precondition');
+              throw new BillRepositoryError('bill-share-data-incomplete');
             }
             return {
               kind: 'preparing' as const,
@@ -155,7 +157,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
           }
 
           if (room.calculationVersion != null || room.billRequestId != null || room.totalBillVnd != null
-            || room.billShareCount != null) throw new BillRepositoryError('failed-precondition');
+            || room.billShareCount != null) throw new BillRepositoryError('bill-preparation-incomplete');
           transaction.update(roomRef, {
             totalBillVnd: command.totalBillVnd,
             billRequestId: command.requestId,
@@ -192,17 +194,23 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
               transaction.get(preparationRef),
               Promise.all(chunk.map(share => transaction.get(shareRef(share.uid)))),
             ]);
-            if (!roomSnapshot.exists() || !preparationSnapshot.exists() || !hostSnapshot.exists()
-              || !detailSnapshot.exists()) throw new BillRepositoryError('failed-precondition');
+            if (!roomSnapshot.exists()) throw new BillRepositoryError('not-found');
+            if (!preparationSnapshot.exists()) throw new BillRepositoryError('bill-preparation-incomplete');
+            if (!hostSnapshot.exists() || roomSnapshot.data().hostId !== actor.uid
+              || hostSnapshot.data().role !== 'HOST' || hostSnapshot.data().status !== 'ACTIVE') {
+              throw new BillRepositoryError('permission-denied');
+            }
+            if (!detailSnapshot.exists() || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
+              throw new BillRepositoryError('host-payment-details-missing');
+            }
             const room = roomSnapshot.data();
             const preparation = preparationSnapshot.data();
-            if (room.status !== 'COMPLETED' || room.reconciliationStatus !== 'FINALIZED'
-              || room.hostId !== actor.uid || room.billRequestId !== requestId
-              || room.calculationVersion != null || preparation.status !== 'PREPARING'
-              || preparation.requestId !== requestId || preparation.hostUid !== actor.uid
-              || hostSnapshot.data().role !== 'HOST' || hostSnapshot.data().status !== 'ACTIVE'
-              || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
-              throw new BillRepositoryError('failed-precondition');
+            if (room.status !== 'COMPLETED' || room.reconciliationStatus !== 'FINALIZED') {
+              throw new BillRepositoryError('room-not-finalized');
+            }
+            if (room.billRequestId !== requestId || room.calculationVersion != null || preparation.status !== 'PREPARING'
+              || preparation.requestId !== requestId || preparation.hostUid !== actor.uid) {
+              throw new BillRepositoryError('bill-preparation-incomplete');
             }
             for (let index = 0; index < chunk.length; index += 1) {
               const share = chunk[index];
@@ -210,7 +218,7 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
               if (savedShare.exists()) {
                 const saved = savedShare.data();
                 if (saved.uid !== share.uid || saved.shareVnd !== share.shareVnd || saved.requestId !== requestId) {
-                  throw new BillRepositoryError('failed-precondition');
+                  throw new BillRepositoryError('bill-share-data-incomplete');
                 }
               } else {
                 transaction.set(shareRef(share.uid), {
@@ -229,8 +237,15 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
             transaction.get(roomRef), transaction.get(hostRef), transaction.get(detailRef),
             transaction.get(preparationRef),
           ]);
-          if (!roomSnapshot.exists() || !hostSnapshot.exists() || !detailSnapshot.exists()
-            || !preparationSnapshot.exists()) throw new BillRepositoryError('failed-precondition');
+          if (!roomSnapshot.exists()) throw new BillRepositoryError('not-found');
+          if (!preparationSnapshot.exists()) throw new BillRepositoryError('bill-preparation-incomplete');
+          if (!hostSnapshot.exists() || roomSnapshot.data().hostId !== actor.uid
+            || hostSnapshot.data().role !== 'HOST' || hostSnapshot.data().status !== 'ACTIVE') {
+            throw new BillRepositoryError('permission-denied');
+          }
+          if (!detailSnapshot.exists() || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
+            throw new BillRepositoryError('host-payment-details-missing');
+          }
           const room = roomSnapshot.data();
           const preparation = preparationSnapshot.data();
           if (room.calculationVersion === 1) {
@@ -241,14 +256,14 @@ export function createBillPublicationOperations(dependencies: BillRepositoryDepe
             }
             return { kind: 'published' as const, requestId };
           }
-          if (room.status !== 'COMPLETED' || room.reconciliationStatus !== 'FINALIZED'
-            || room.hostId !== actor.uid || room.billRequestId !== requestId
-            || room.totalBillVnd !== command.totalBillVnd || room.billShareCount !== prepared.result.shares.length
-            || room.calculationVersion != null || preparation.status !== 'PREPARING'
-            || preparation.requestId !== requestId || preparation.hostUid !== actor.uid
-            || hostSnapshot.data().role !== 'HOST' || hostSnapshot.data().status !== 'ACTIVE'
-            || !(detailSnapshot.data().expiresAt instanceof Timestamp)) {
-            throw new BillRepositoryError('failed-precondition');
+          if (room.status !== 'COMPLETED' || room.reconciliationStatus !== 'FINALIZED') {
+            throw new BillRepositoryError('room-not-finalized');
+          }
+          if (room.billRequestId !== requestId || room.totalBillVnd !== command.totalBillVnd
+            || room.billShareCount !== prepared.result.shares.length || room.calculationVersion != null
+            || preparation.status !== 'PREPARING' || preparation.requestId !== requestId
+            || preparation.hostUid !== actor.uid) {
+            throw new BillRepositoryError('bill-preparation-incomplete');
           }
           transaction.update(roomRef, {
             calculationVersion: 1,

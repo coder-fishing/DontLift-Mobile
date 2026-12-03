@@ -47,6 +47,13 @@ export type BillErrorCode =
   | 'not-found'
   | 'permission-denied'
   | 'failed-precondition'
+  | 'room-not-finalized'
+  | 'host-payment-details-missing'
+  | 'room-member-count-mismatch'
+  | 'room-member-inactive'
+  | 'bill-preparation-incomplete'
+  | 'bill-share-data-incomplete'
+  | 'too-many-room-members'
   | 'unavailable'
   | 'already-exists';
 

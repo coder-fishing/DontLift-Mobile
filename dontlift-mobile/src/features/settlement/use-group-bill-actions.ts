@@ -21,9 +21,16 @@ function billPublishErrorMessage(error: unknown): string {
     case 'unauthenticated': return 'Your sign-in expired. Sign in again and retry.';
     case 'invalid-argument': return 'Enter a whole bill amount of at least 1,000 VND.';
     case 'not-found': return 'This room could not be found.';
-    case 'permission-denied': return 'Firebase denied publishing. Confirm the Host role, saved payment details, and deployed Firestore Rules.';
-    case 'failed-precondition': return 'Finalize room scores and save payment details before publishing. A room can be published only once.';
-    case 'already-exists': return 'This request ID was already used for a different bill.';
+    case 'permission-denied': return 'Không có quyền công bố bill. Hãy kiểm tra bạn là Host hiện tại, thông tin nhận tiền còn hiệu lực và Firestore Rules đã được cập nhật.';
+    case 'failed-precondition': return 'Không đủ điều kiện công bố bill. Hãy tải lại phòng và thử lại.';
+    case 'room-not-finalized': return 'Phòng chưa chốt điểm. Hãy hoàn tất đồng bộ điểm trước khi công bố bill.';
+    case 'host-payment-details-missing': return 'Host chưa lưu thông tin nhận tiền hoặc thông tin đã hết hạn. Hãy cập nhật thông tin thanh toán.';
+    case 'room-member-count-mismatch': return 'Danh sách thành viên chưa khớp với số người trong phòng. Hãy tải lại phòng rồi thử lại.';
+    case 'room-member-inactive': return 'Có thành viên không còn trạng thái hoạt động trong phòng. Hãy tải lại danh sách thành viên.';
+    case 'bill-preparation-incomplete': return 'Lần công bố bill trước chưa hoàn tất. Hãy tải lại phòng; nếu lỗi còn, liên hệ hỗ trợ.';
+    case 'bill-share-data-incomplete': return 'Dữ liệu phần chia bill chưa đầy đủ hoặc không khớp. Hãy tải lại phòng và thử lại.';
+    case 'too-many-room-members': return 'Phòng vượt quá số thành viên tối đa được hỗ trợ để chia bill.';
+    case 'already-exists': return 'Bill của phòng này có thể đã được công bố. Mỗi phòng chỉ công bố bill ban đầu một lần; hãy tải lại phòng để xem bill hiện tại.';
     case 'unavailable': return 'Could not confirm the transaction. Reconnect and retry the same request; it is not queued offline.';
   }
 }
