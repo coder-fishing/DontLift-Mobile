@@ -262,6 +262,7 @@ export function BillAllocationScreen({
               colors={colors}
               isPremium={isPremium}
               isScanning={receipt.isScanning}
+              isCameraOpen={receipt.isCameraOpen}
               isSavingEvidence={receipt.isSavingEvidence}
               hasSavedEvidence={receipt.evidencePath != null}
               previewUri={receipt.previewUri}
@@ -269,6 +270,9 @@ export function BillAllocationScreen({
               evidenceError={receipt.evidenceError}
               scanResult={receipt.scanResult}
               onCapture={() => { void receipt.captureReceipt(); }}
+              onCloseCamera={receipt.closeCamera}
+              onPhotoCaptured={receipt.scanCapturedPhoto}
+              onCameraError={receipt.handleCameraError}
               onSelectPhoto={() => { void receipt.selectReceipt(); }}
               onOpenPremium={onOpenPremium}
               onConfirmReceipt={amount => { void receipt.acceptAmount(amount); }}

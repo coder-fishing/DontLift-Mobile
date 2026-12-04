@@ -3,11 +3,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/theme';
 import type { ReceiptScanResult } from '../receipt-scan-api';
+import { ReceiptCameraModal } from './ReceiptCameraModal';
 
 type Props = {
   colors: typeof Colors.light | typeof Colors.dark;
   isPremium: boolean;
   isScanning: boolean;
+  isCameraOpen: boolean;
   isSavingEvidence?: boolean;
   hasSavedEvidence?: boolean;
   previewUri?: string;
@@ -15,6 +17,9 @@ type Props = {
   evidenceError?: string;
   result?: ReceiptScanResult | null;
   onCapture: () => void;
+  onCloseCamera: () => void;
+  onPhotoCaptured: (uri: string) => void;
+  onCameraError: () => void;
   onSelectPhoto: () => void;
   onOpenPremium: () => void;
   onConfirm: (amountVnd: number) => void;
@@ -45,7 +50,7 @@ function ActionButton({ label, icon, colors, onPress, disabled = false, busy = f
   );
 }
 
-export function AiBillScanCard({ colors, isPremium, isScanning, isSavingEvidence = false, hasSavedEvidence = false, previewUri, scanError, evidenceError, result, onCapture, onSelectPhoto, onOpenPremium, onConfirm, onReject, onContinueWithoutEvidence }: Props) {
+export function AiBillScanCard({ colors, isPremium, isScanning, isCameraOpen, isSavingEvidence = false, hasSavedEvidence = false, previewUri, scanError, evidenceError, result, onCapture, onCloseCamera, onPhotoCaptured, onCameraError, onSelectPhoto, onOpenPremium, onConfirm, onReject, onContinueWithoutEvidence }: Props) {
   const suggestedAmount = result?.suggested_amount ?? result?.amount ?? null;
   const canApply = suggestedAmount != null && suggestedAmount >= 1_000;
   const evidence = result ? evidenceLabel(result) : null;
@@ -109,6 +114,7 @@ export function AiBillScanCard({ colors, isPremium, isScanning, isSavingEvidence
       </View> : null}
       {scanError ? <Text accessibilityRole="alert" style={[styles.error, { color: colors.error }]}>{scanError}</Text> : null}
       <Text style={[styles.helper, { color: colors.textSecondary }]}>Every suggested amount needs your confirmation. The scan never publishes the bill.</Text>
+      <ReceiptCameraModal visible={isCameraOpen} onClose={onCloseCamera} onCapture={onPhotoCaptured} onError={onCameraError} />
     </View>
   );
 }

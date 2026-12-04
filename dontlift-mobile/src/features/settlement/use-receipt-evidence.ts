@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { ImageSourcePropType } from 'react-native';
+import { Platform, type ImageSourcePropType } from 'react-native';
+import { Camera } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import type { ReceiptScanResult } from './receipt-scan-api';
+
+type ReceiptPhoto = Pick<ImagePicker.ImagePickerAsset, 'uri'>
+  & Partial<Pick<ImagePicker.ImagePickerAsset, 'fileName' | 'fileSize' | 'mimeType'>>;
 
 type Options = {
   roomId: string;
@@ -25,6 +29,7 @@ export function useReceiptEvidence({
   setSubmitted,
 }: Options) {
   const [isScanning, setIsScanning] = useState(false);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [previewUri, setPreviewUri] = useState<string>();
   const [previewMimeType, setPreviewMimeType] = useState<string>();
   const [evidencePath, setEvidencePath] = useState<string>();
@@ -56,7 +61,7 @@ export function useReceiptEvidence({
   };
 
   /** Kiểm tra ảnh rồi gửi đi quét để nhận diện số tiền trên hóa đơn. */
-  const scanAsset = async (asset: ImagePicker.ImagePickerAsset | undefined) => {
+  const scanAsset = async (asset: ReceiptPhoto | undefined) => {
     if (!asset || scanBusy.current) return;
     const extension = asset.fileName?.split('.').pop()?.toLowerCase();
     const mimeType = asset.mimeType ?? (extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp'
@@ -93,16 +98,36 @@ export function useReceiptEvidence({
   const captureReceipt = async () => {
     setScanError(undefined);
     try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      const permission = Platform.OS === 'android'
+        ? await Camera.requestCameraPermissionsAsync()
+        : await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         setScanError('Allow camera access in Settings to take a receipt photo. You can also choose a photo.');
         return;
       }
-      const picked = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
-      if (!picked.canceled) await scanAsset(picked.assets?.[0]);
+      if (Platform.OS === 'android') setIsCameraOpen(true);
+      else {
+        const picked = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
+        if (!picked.canceled) await scanAsset(picked.assets?.[0]);
+      }
     } catch {
       setScanError('Could not open the camera. Check camera access or choose a photo instead.');
     }
+  };
+
+  /** Đóng camera trong app mà không làm mất dữ liệu bill đang nhập. */
+  const closeCamera = () => setIsCameraOpen(false);
+
+  /** Đưa ảnh chụp trực tiếp vào cùng bước quét đang dùng cho ảnh thư viện. */
+  const scanCapturedPhoto = async (uri: string) => {
+    setIsCameraOpen(false);
+    await scanAsset({ uri, fileName: 'receipt.jpg', mimeType: 'image/jpeg' });
+  };
+
+  /** Báo lỗi camera preview và giữ lại luồng nhập bill hiện tại. */
+  const handleCameraError = () => {
+    setIsCameraOpen(false);
+    setScanError('Could not start the in-app camera. Check camera access or choose a photo instead.');
   };
 
   /** Mở thư viện ảnh để chọn hóa đơn và chuyển ảnh sang bước quét. */
@@ -162,6 +187,7 @@ export function useReceiptEvidence({
 
   return {
     isScanning,
+    isCameraOpen,
     previewUri,
     evidencePath,
     isSavingEvidence,
@@ -171,6 +197,9 @@ export function useReceiptEvidence({
     scanResult,
     scanError,
     captureReceipt,
+    closeCamera,
+    scanCapturedPhoto,
+    handleCameraError,
     selectReceipt,
     acceptAmount,
     continueWithoutEvidence,
