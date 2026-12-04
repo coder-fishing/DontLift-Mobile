@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Network from 'expo-network';
+import { GestureDetector, GestureHandlerRootView, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { BottomTabInset, Colors } from '../constants/theme';
 import { formatTime, formatVND } from '../constants';
 import { GlassCard } from '../components/GlassCard';
@@ -14,14 +17,23 @@ import { mergeGroupHistory, type GroupHistoryCursor, type GroupHistoryEntry } fr
 import { shouldRefreshGroupHistoryOnReconnect } from '../features/history/group-history-refresh-policy';
 import { PremiumAvatar } from '../components/PremiumAvatar';
 
-type Props = { userId: string; repository: GroupHistoryRepository; serverPremium: boolean; currentUserPremiumExpiresAtUtcMs?: number | null; localPremium?: boolean; initialRoomId?: string; onBack: () => void; bankDirectory?: { list: () => Promise<{ name: string; shortName: string; code: string; bin: string }[]> } };
+const AnimatedEvidenceImage = Animated.createAnimatedComponent(ExpoImage);
+
+type ReceiptEvidenceImageSource = { uri: string };
+type Props = { userId: string; repository: GroupHistoryRepository; serverPremium: boolean; currentUserPremiumExpiresAtUtcMs?: number | null; localPremium?: boolean; initialRoomId?: string; onBack: () => void; bankDirectory?: { list: () => Promise<{ name: string; shortName: string; code: string; bin: string }[]> }; getReceiptEvidenceImageSource?: (roomId: string, path: string) => Promise<ReceiptEvidenceImageSource> };
 type HistoryListRow = { kind: 'history'; entry: GroupHistoryEntry }
   | { kind: 'member'; member: GroupHistoryDetail['members'][number] };
-export function GroupHistoryScreen({ userId, repository, serverPremium, currentUserPremiumExpiresAtUtcMs, localPremium = serverPremium, initialRoomId, onBack, bankDirectory }: Props) {
+export function GroupHistoryScreen({ userId, repository, serverPremium, currentUserPremiumExpiresAtUtcMs, localPremium = serverPremium, initialRoomId, onBack, bankDirectory, getReceiptEvidenceImageSource }: Props) {
   const colors = Colors.light;
   const [items, setItems] = useState<GroupHistoryEntry[]>([]);
   const [selected, setSelected] = useState<GroupHistoryEntry | null>(null);
   const [paymentRoomId, setPaymentRoomId] = useState<string | null>(null);
+  const [receiptEvidenceVisible, setReceiptEvidenceVisible] = useState(false);
+  const [receiptEvidenceExpanded, setReceiptEvidenceExpanded] = useState(false);
+  const [receiptEvidenceLoading, setReceiptEvidenceLoading] = useState(false);
+  const [receiptEvidenceImageLoading, setReceiptEvidenceImageLoading] = useState(false);
+  const [receiptEvidenceSource, setReceiptEvidenceSource] = useState<ReceiptEvidenceImageSource | null>(null);
+  const [receiptEvidenceError, setReceiptEvidenceError] = useState<string | null>(null);
   const [detail, setDetail] = useState<GroupHistoryDetail | null>(null);
   const [detailLive, setDetailLive] = useState(false);
   const [detailChecking, setDetailChecking] = useState(false);
@@ -38,9 +50,79 @@ export function GroupHistoryScreen({ userId, repository, serverPremium, currentU
   const detailRoomId = useRef<string | null>(null);
   const initialSelectionApplied = useRef(false);
   const active = useRef(true);
+  const receiptEvidenceRequest = useRef(0);
+  const receiptEvidenceCache = useRef(new Map<string, ReceiptEvidenceImageSource>());
+  const receiptEvidencePending = useRef(new Map<string, Promise<ReceiptEvidenceImageSource>>());
+  const receiptEvidenceScale = useSharedValue(1);
+  const receiptEvidencePinchStart = useSharedValue(1);
+  const receiptEvidenceZoomStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: receiptEvidenceScale.get() }],
+  }));
+  const receiptEvidencePinch = usePinchGesture({
+    onActivate: () => { receiptEvidencePinchStart.set(receiptEvidenceScale.get()); },
+    onUpdate: event => {
+      receiptEvidenceScale.set(Math.min(4, Math.max(1, receiptEvidencePinchStart.get() * event.scale)));
+    },
+  });
+  const receiptEvidenceDoubleTap = useTapGesture({
+    numberOfTaps: 2,
+    onActivate: () => { receiptEvidenceScale.set(receiptEvidenceScale.get() > 1.05 ? 1 : 2); },
+  });
+  const receiptEvidenceZoomGesture = useSimultaneousGestures(receiptEvidencePinch, receiptEvidenceDoubleTap);
   const refresh = useRef<(more?: boolean) => Promise<void>>(async () => undefined);
   const detailRefresh = useRef<() => void>(() => undefined);
   const closeHistoryPayment = useCallback(() => { setPaymentRoomId(null); detailRefresh.current(); }, []);
+  const closeReceiptEvidence = useCallback(() => {
+    receiptEvidenceRequest.current++;
+    setReceiptEvidenceVisible(false);
+    setReceiptEvidenceExpanded(false);
+    setReceiptEvidenceLoading(false);
+    setReceiptEvidenceImageLoading(false);
+    receiptEvidenceScale.set(1);
+  }, []);
+  const loadReceiptEvidence = useCallback((roomId: string, path: string) => {
+    const key = `${roomId}/${path}`;
+    const cached = receiptEvidenceCache.current.get(key);
+    if (cached) return Promise.resolve(cached);
+    const pending = receiptEvidencePending.current.get(key);
+    if (pending) return pending;
+
+    const request = (async () => {
+      if (!getReceiptEvidenceImageSource) throw new Error('Bill image viewing is unavailable right now.');
+      const source = await getReceiptEvidenceImageSource(roomId, path);
+      const uri = source && typeof source === 'object' && 'uri' in source ? source.uri : undefined;
+      receiptEvidenceCache.current.set(key, source);
+      if (typeof uri === 'string') void ExpoImage.prefetch(uri, 'memory').catch(() => false);
+      return source;
+    })().finally(() => receiptEvidencePending.current.delete(key));
+    receiptEvidencePending.current.set(key, request);
+    return request;
+  }, [getReceiptEvidenceImageSource]);
+  const openReceiptEvidence = useCallback(async (roomId: string, path: string) => {
+    const request = ++receiptEvidenceRequest.current;
+    const key = `${roomId}/${path}`;
+    const cached = receiptEvidenceCache.current.get(key);
+    setReceiptEvidenceVisible(true);
+    setReceiptEvidenceExpanded(false);
+    receiptEvidenceScale.set(1);
+    setReceiptEvidenceLoading(!cached);
+    setReceiptEvidenceImageLoading(Boolean(cached));
+    setReceiptEvidenceSource(cached ?? null);
+    setReceiptEvidenceError(null);
+    try {
+      const source = await loadReceiptEvidence(roomId, path);
+      if (receiptEvidenceRequest.current === request) {
+        setReceiptEvidenceSource(source);
+        setReceiptEvidenceImageLoading(true);
+      }
+    } catch (error) {
+      if (receiptEvidenceRequest.current === request) {
+        setReceiptEvidenceError(error instanceof Error ? error.message : 'Could not load the saved bill image. Try again.');
+      }
+    } finally {
+      if (receiptEvidenceRequest.current === request) setReceiptEvidenceLoading(false);
+    }
+  }, [loadReceiptEvidence]);
   const list = useRef<FlatList<HistoryListRow>>(null);
   refresh.current = async (more = false) => {
     if (refreshing || (more && initialLoading)) return;
@@ -158,9 +240,27 @@ export function GroupHistoryScreen({ userId, repository, serverPremium, currentU
     ? (detail?.members ?? []).map(member => ({ kind: 'member', member }))
     : items.map(entry => ({ kind: 'history', entry })), [selected?.summary.roomId, detail, items]);
   const ownShare = detail?.bill?.shares.find(share => share.uid === userId);
+  const handleReceiptEvidenceImageError = () => {
+    const path = detail?.bill?.receiptEvidencePath;
+    if (summary?.roomId && path) receiptEvidenceCache.current.delete(`${summary.roomId}/${path}`);
+    setReceiptEvidenceExpanded(false);
+    setReceiptEvidenceSource(null);
+    setReceiptEvidenceImageLoading(false);
+    setReceiptEvidenceError('Could not display the saved bill image. Try loading it again.');
+  };
+  useEffect(() => {
+    const roomId = summary?.roomId;
+    const path = detail?.bill?.receiptEvidencePath;
+    if (!roomId || !path || offline) return;
+    let current = true;
+    void loadReceiptEvidence(roomId, path).then(source => {
+      if (current) setReceiptEvidenceSource(source);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [summary?.roomId, detail?.bill?.receiptEvidencePath, offline, loadReceiptEvidence]);
   if (paymentRoomId) return <HistoryPaymentScreen key={`${userId}/${paymentRoomId}`} userId={userId} roomId={paymentRoomId}
     repository={repository} bankDirectory={bankDirectory} onBack={closeHistoryPayment} />;
-  return <FlatList ref={list} testID="group-history-list"
+  return <><FlatList ref={list} testID="group-history-list"
     contentContainerStyle={[styles.content, { paddingBottom: BottomTabInset + 32 }]} data={rows}
     keyExtractor={item => item.kind === 'member' ? `member/${item.member.uid}` : `${item.entry.summary.actorUid}/${item.entry.summary.roomId}`}
     refreshing={selected ? detailChecking : refreshing && items.length > 0}
@@ -253,6 +353,15 @@ export function GroupHistoryScreen({ userId, repository, serverPremium, currentU
             {detail.excludedCount > 0 ? <Text style={secondary}>{detail.excludedCount}{detail.excludedHasMore ? '+' : ''} late violations excluded from final scores.</Text> : null}
             {detail.bill ? <Text style={[styles.billTitle, text]}>Published bill</Text>
               : <Text style={secondary}>{detail.billError ? 'Bill unavailable or access expired.' : 'No published bill available.'}</Text>}
+            {detail.bill?.receiptEvidencePath ? <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View saved bill evidence"
+              onPress={() => { void openReceiptEvidence(summary.roomId, detail.bill!.receiptEvidencePath!); }}
+              style={({ pressed }) => [styles.receiptEvidenceButton, { borderColor: colors.border, backgroundColor: colors.backgroundSelected, opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Ionicons name="image-outline" size={19} color={colors.primary} />
+              <Text style={[styles.receiptEvidenceButtonText, { color: colors.primary }]}>View saved bill evidence</Text>
+            </Pressable> : null}
             {ownShare ? <View style={styles.ownShare}>
               <View style={styles.ownShareAmount}>
                 <Text style={secondary}>Your share</Text>
@@ -328,7 +437,60 @@ export function GroupHistoryScreen({ userId, repository, serverPremium, currentU
       <Text style={secondary}>{item.source === 'ROOM' ? 'Shared room result' : item.syncStatus === 'SYNCED' ? 'Uploaded' : item.syncStatus === 'FAILED' ? 'Upload needs attention' : 'Pending upload'}</Text>
     </Pressable>; }}
     ListFooterComponent={!selected && hasMore ? <PrimaryButton title="Load older sessions" variant="secondary" disabled={initialLoading || refreshing} onPress={() => { void refresh.current(true); }} /> : undefined}
-  />;
+  />
+    <Modal visible={receiptEvidenceVisible} transparent animationType="fade" onRequestClose={closeReceiptEvidence}>
+        <GestureHandlerRootView style={styles.receiptEvidenceGestureRoot}>
+        <View style={[styles.receiptEvidenceBackdrop, receiptEvidenceExpanded && styles.receiptEvidenceZoomBackdrop]}>
+        <View style={[styles.receiptEvidenceModal, receiptEvidenceExpanded
+          ? styles.receiptEvidenceExpanded
+          : { backgroundColor: colors.backgroundElement, borderColor: colors.border }]}>
+          {receiptEvidenceExpanded ? <>
+            <GestureDetector gesture={receiptEvidenceZoomGesture}>
+              <Animated.View style={styles.receiptEvidenceZoomSurface}>
+                {receiptEvidenceSource ? <AnimatedEvidenceImage accessibilityLabel="Zoomable saved bill evidence image"
+                  source={receiptEvidenceSource} contentFit="contain"
+                  cachePolicy="memory" transition={100}
+                  onLoad={() => setReceiptEvidenceImageLoading(false)}
+                  onError={handleReceiptEvidenceImageError}
+                  style={[styles.receiptEvidenceExpandedImage, receiptEvidenceZoomStyle]} /> : null}
+                {receiptEvidenceImageLoading ? <ActivityIndicator accessibilityLabel="Loading bill image" color="#FFFFFF" style={styles.receiptEvidenceImageSpinner} /> : null}
+              </Animated.View>
+            </GestureDetector>
+            <Text style={styles.receiptEvidenceZoomHint}>Pinch to zoom · Double tap to toggle zoom</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close bill evidence image" hitSlop={10}
+              onPress={closeReceiptEvidence} style={styles.receiptEvidenceExpandedClose}>
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </Pressable>
+          </> : <>
+            <View style={styles.receiptEvidenceModalHeader}>
+              <Text accessibilityRole="header" style={[styles.heading, text]}>Saved bill evidence</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close bill evidence" hitSlop={10}
+                onPress={closeReceiptEvidence} style={styles.receiptEvidenceClose}>
+                <Ionicons name="close" size={22} color={colors.text} />
+              </Pressable>
+            </View>
+            {receiptEvidenceLoading ? <ActivityIndicator accessibilityLabel="Loading saved bill evidence" color={colors.primary} />
+              : receiptEvidenceSource ? <Pressable accessibilityRole="button" accessibilityLabel="Expand saved bill evidence image"
+                onPress={() => { receiptEvidenceScale.set(1); setReceiptEvidenceExpanded(true); }} style={styles.receiptEvidenceImageFrame}>
+                <ExpoImage accessibilityLabel="Saved bill evidence image" source={receiptEvidenceSource}
+                  cachePolicy="memory" transition={100}
+                  onLoad={() => setReceiptEvidenceImageLoading(false)}
+                  onError={handleReceiptEvidenceImageError}
+                  contentFit="contain" style={styles.receiptEvidenceModalImage} />
+                {receiptEvidenceImageLoading ? <ActivityIndicator accessibilityLabel="Loading bill image" color={colors.primary} style={styles.receiptEvidenceImageSpinner} /> : null}
+              </Pressable> : <View style={styles.receiptEvidenceEmpty}>
+                <Text accessibilityRole="alert" style={[styles.body, receiptEvidenceError ? { color: colors.error } : secondary]}>
+                  {receiptEvidenceError ?? 'The saved bill image is unavailable.'}
+                </Text>
+                {receiptEvidenceError && detail?.bill?.receiptEvidencePath ? <PrimaryButton title="Try again" variant="secondary"
+                  onPress={() => { void openReceiptEvidence(summary!.roomId, detail.bill!.receiptEvidencePath!); }} /> : null}
+              </View>}
+          </>}
+        </View>
+      </View>
+        </GestureHandlerRootView>
+    </Modal>
+  </>;
 }
 
 function GroupMemberAvatar({ name, uri, initials, premiumExpiresAtUtcMs }: { name: string; uri?: string; initials: string; premiumExpiresAtUtcMs?: number | null }) {
@@ -380,6 +542,23 @@ const styles = StyleSheet.create({
   ownShare: { gap: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.light.border },
   ownShareAmount: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   ownShareValue: { fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  receiptEvidenceButton: { minHeight: 46, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderWidth: 1, borderRadius: 14 },
+  receiptEvidenceButtonText: { fontSize: 14, fontWeight: '700' },
+  receiptEvidenceBackdrop: { flex: 1, justifyContent: 'center', padding: 18, backgroundColor: 'rgba(15, 23, 42, 0.72)' },
+  receiptEvidenceGestureRoot: { flex: 1 },
+  receiptEvidenceZoomBackdrop: { padding: 0, backgroundColor: '#000000' },
+  receiptEvidenceModal: { minHeight: 240, maxHeight: '88%', padding: 16, gap: 12, borderWidth: 1, borderRadius: 20 },
+  receiptEvidenceModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  receiptEvidenceClose: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  receiptEvidenceModalImage: { width: '100%', height: 480, maxHeight: '78%' },
+  receiptEvidenceImageFrame: { position: 'relative' },
+  receiptEvidenceImageSpinner: { position: 'absolute', alignSelf: 'center', top: '50%' },
+  receiptEvidenceExpanded: { flex: 1, width: '100%', maxHeight: '100%', minHeight: 0, alignSelf: 'stretch', justifyContent: 'center', padding: 0, borderWidth: 0, borderRadius: 0, backgroundColor: '#000000' },
+  receiptEvidenceZoomSurface: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  receiptEvidenceExpandedImage: { width: '100%', height: '100%' },
+  receiptEvidenceZoomHint: { position: 'absolute', bottom: 30, alignSelf: 'center', color: '#FFFFFF', fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(0, 0, 0, 0.55)', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
+  receiptEvidenceExpandedClose: { position: 'absolute', top: 44, right: 18, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: 'rgba(0, 0, 0, 0.56)' },
+  receiptEvidenceEmpty: { minHeight: 180, alignItems: 'center', justifyContent: 'center', gap: 12 },
   paymentHint: { fontSize: 12, lineHeight: 17 },
   membersHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 2 },
   row: { minHeight: 88, padding: 16, gap: 7, borderRadius: 22, borderWidth: 1 },

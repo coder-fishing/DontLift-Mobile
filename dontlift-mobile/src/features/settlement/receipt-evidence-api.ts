@@ -1,6 +1,5 @@
 
 import type { Auth } from 'firebase/auth';
-import type { ImageSourcePropType } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 
 /** Giới hạn ảnh tối đa 10 MB và các định dạng được hỗ trợ. */
@@ -191,7 +190,7 @@ export function createReceiptEvidenceApi(auth: Auth) {
      * Lấy URL ảnh riêng tư từ Premium API để hiển thị.
      * Backend trả về URL có thời hạn truy cập.
      */
-    async imageSource(roomId: string, path: string): Promise<ImageSourcePropType> {
+    async imageSource(roomId: string, path: string): Promise<{ uri: string }> {
       const { token } = await currentUser(auth);
 
       const response = await fetch(evidenceUrl(roomId, path), {

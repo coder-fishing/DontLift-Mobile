@@ -32,7 +32,7 @@ import { ProfileScreen } from '../screens/ProfileScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { createSettingsRepository } from '../features/settings/settings-repository';
 import { createFeedbackService } from '../features/settings/feedback-service';
-import { nativeFeedbackAdapters } from '../features/settings/native-feedback';
+import { nativeFeedbackAdapters, stopEndSessionSound } from '../features/settings/native-feedback';
 import { createGroupHistoryRepository } from '../features/history/group-history-repository';
 import { createSoloHistoryRepository } from '../features/history/solo-history-repository';
 import { GroupLobbyScreen } from '../screens/GroupLobbyScreen';
@@ -298,7 +298,8 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
   });
 
   useGroupTerminalLifecycle({
-    roomState: roomLobbyState,
+    // Sau khi rời phòng, listener có thể vẫn giữ snapshot cũ thêm một lần render.
+    roomState: lobbyRoom && roomLobbyState?.snapshot?.roomId === lobbyRoom.roomId ? roomLobbyState : null,
     currentScreen,
     uid: profile.uid,
     violationRepository: groupViolationRepository,
@@ -469,6 +470,7 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
   };
 
   const navigateToScreen = (screen: ScreenId) => {
+    if (screen !== '02-solo-select') stopEndSessionSound();
     if (screen === '02-solo-select' && soloSummaryPendingView && soloSummary) {
       setSoloSummaryPendingView(false);
       setCurrentScreen('04-solo-summary');
@@ -541,6 +543,7 @@ function AuthenticatedHome({ profile }: { profile: RegistrationProfile }) {
           <GroupHistoryScreen key={profile.uid} userId={profile.uid} serverPremium={profile.isPremium}
             currentUserPremiumExpiresAtUtcMs={profile.premiumExpiresAtUtcMs}
             repository={groupHistoryRepository} bankDirectory={settlementBankDirectory} initialRoomId={groupHistoryInitialRoomId}
+            getReceiptEvidenceImageSource={receiptEvidenceApi.imageSource}
             onBack={() => { setGroupHistoryInitialRoomId(undefined); navigateToScreen('05-group-lobby'); }} />
         ) : currentScreen === '11-solo-history' ? (
           <HistoryScreen
