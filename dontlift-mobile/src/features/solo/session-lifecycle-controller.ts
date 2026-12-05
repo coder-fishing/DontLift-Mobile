@@ -75,6 +75,7 @@ export function createSessionLifecycleController(options: LifecycleOptions) {
       if (nextState === state) return drain();
       const wasActive = state === 'active';
       state = nextState;
+      // Chỉ tạo mốc khi app rời trạng thái đang hoạt động; khi quay lại foreground thì đối chiếu mốc này.
       // inactive -> background trên iOS là cùng một lần rời foreground.
       if (!wasActive && nextState !== 'active') return drain();
 
@@ -84,6 +85,7 @@ export function createSessionLifecycleController(options: LifecycleOptions) {
 
       if (wasActive) {
         return enqueue('begin', async () => {
+          // Lưu mốc rời app xuống SQLite để lần resume có thể xác định thời gian gián đoạn.
           const detector = options.getDetector();
           if (!detector?.getViewState(observedAt.utcMs).isViolationActive) {
             await options.repository.begin(input);
@@ -93,7 +95,7 @@ export function createSessionLifecycleController(options: LifecycleOptions) {
         });
       }
 
-      // Cùng queue với begin: resume nhanh vẫn đợi candidate được lưu bền trước.
+      // Khi app quay lại, đối chiếu mốc đã lưu; cùng queue để chờ thao tác ghi SQLite hoàn tất.
       return enqueueReconciliation(observedAt, currentGeneration);
     },
     reconcileCurrent(): Promise<void> {

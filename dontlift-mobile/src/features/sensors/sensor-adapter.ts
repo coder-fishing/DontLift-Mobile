@@ -45,7 +45,7 @@ export const accelerometerAdapter: AccelerometerAdapter = {
   setUpdateInterval: (intervalMs) => {
     Accelerometer.setUpdateInterval(intervalMs);
   },
-
+// Ios lấy âm
   subscribe(onMeasurement) {
     return Accelerometer.addListener((measurement) => {
       const normalizedMeasurement = Platform.OS === 'ios'

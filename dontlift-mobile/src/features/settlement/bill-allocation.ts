@@ -1,3 +1,6 @@
+// Chia bill
+
+/** Thông tin thành viên và điểm phạt dùng để chia hóa đơn. */
 export type BillAllocationMember = {
   uid: string;
   penaltyScore: number;
@@ -21,6 +24,7 @@ export class BillAllocationError extends Error {
   }
 }
 
+// Đơn vị làm tròn 1.000 VNĐ và tỷ lệ cơ sở 10.000 BPS.
 const ROUNDING_UNIT = 1_000n;
 const BASIS_POINTS = 10_000n;
 
@@ -42,6 +46,7 @@ function compareUid(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** Làm tròn số tiền về bội số 1.000 VNĐ. từ 500d */
 function roundedThousands(numerator: bigint, denominator: bigint): bigint {
   return ((numerator + denominator * 500n) / (denominator * ROUNDING_UNIT)) * ROUNDING_UNIT;
 }
@@ -53,7 +58,17 @@ function gcd(left: bigint, right: bigint): bigint {
   return a;
 }
 
+/**
+ * Làm tròn phần chia đến 1.000 VNĐ và phân bổ chênh lệch
+ * theo sai số làm tròn, đảm bảo tổng tiền khớp hóa đơn.
+ *  * Ví dụ: Hóa đơn 100.000đ chia đều cho 3 người:
+ * - Trước làm tròn: 33.333,33đ/người.
+ * - Sau làm tròn: 33.000đ/người (tổng 99.000đ).
+ * - Chênh lệch 1.000đ được cộng cho một người.
+ * - Kết quả: 34.000đ + 33.000đ + 33.000đ = 100.000đ.
+ */
 function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllocation {
+  // Quy đồng mẫu số, làm tròn và tính sai số của từng thành viên.
   const commonDenominator = rawShares.reduce((current, share) =>
     current / gcd(current, share.denominator) * share.denominator, 1n);
   for (const share of rawShares) {
@@ -63,6 +78,7 @@ function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllo
     share.residualNumerator = share.numerator - share.roundedVnd * commonDenominator;
   }
 
+  // Sắp xếp theo sai số để ưu tiên người được cộng hoặc trừ tiền.
   const residualOrder = [...rawShares].sort((left, right) => {
     const residualDifference = left.residualNumerator - right.residualNumerator;
     if (residualDifference !== 0n) return residualDifference > 0n ? -1 : 1;
@@ -74,6 +90,7 @@ function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllo
     return compareUid(left.uid, right.uid);
   });
 
+  // Phân bổ chênh lệch theo từng 1.000 VNĐ, không để phần chia âm.
   const total = BigInt(totalBillVnd);
   let discrepancy = total - rawShares.reduce((sum, share) => sum + share.roundedVnd, 0n);
   let cursor = 0;
@@ -97,6 +114,7 @@ function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllo
     cursor += 1;
   }
 
+  // Xử lý phần chênh lệch cuối cùng nhỏ hơn 1.000 VNĐ.
   if (discrepancy > 0n) {
     residualOrder[0].roundedVnd += discrepancy;
     discrepancy = 0n;
@@ -108,6 +126,7 @@ function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllo
     discrepancy = 0n;
   }
 
+  // Kiểm tra tổng phần chia khớp hóa đơn và số tiền hợp lệ.
   const sumShare = rawShares.reduce((sum, share) => sum + share.roundedVnd, 0n);
   if (sumShare !== total || rawShares.some(share => share.roundedVnd < 0n || share.roundedVnd > BigInt(Number.MAX_SAFE_INTEGER))) {
     throw new BillAllocationError('failed-precondition');
@@ -120,6 +139,7 @@ function calculateFromRaw(totalBillVnd: number, rawShares: RawShare[]): BillAllo
   };
 }
 
+// mặc định lấy 40% bill để chia đều, còn 60% là cjia theo điểm phạt là pi/ tổng p 
 function createDefaultRawShares(totalBillVnd: number, members: readonly BillAllocationMember[]): RawShare[] {
   const total = BigInt(totalBillVnd);
   const count = BigInt(members.length);

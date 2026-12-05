@@ -11,6 +11,7 @@ type Props = {
   colors: typeof Colors.light | typeof Colors.dark;
   isPremium: boolean;
   isScanning: boolean;
+  isCameraOpen: boolean;
   isSavingEvidence: boolean;
   hasSavedEvidence: boolean;
   previewUri?: string;
@@ -18,6 +19,9 @@ type Props = {
   evidenceError?: string;
   scanResult: ReceiptScanResult | null;
   onCapture: () => void;
+  onCloseCamera: () => void;
+  onPhotoCaptured: (uri: string) => void;
+  onCameraError: () => void;
   onSelectPhoto: () => void;
   onOpenPremium: () => void;
   onConfirmReceipt: (amount: number) => void;
@@ -41,6 +45,7 @@ export function InitialBillSplitCard({
   colors,
   isPremium,
   isScanning,
+  isCameraOpen,
   isSavingEvidence,
   hasSavedEvidence,
   previewUri,
@@ -48,6 +53,9 @@ export function InitialBillSplitCard({
   evidenceError,
   scanResult,
   onCapture,
+  onCloseCamera,
+  onPhotoCaptured,
+  onCameraError,
   onSelectPhoto,
   onOpenPremium,
   onConfirmReceipt,
@@ -72,6 +80,7 @@ export function InitialBillSplitCard({
         colors={colors}
         isPremium={isPremium}
         isScanning={isScanning}
+        isCameraOpen={isCameraOpen}
         isSavingEvidence={isSavingEvidence}
         hasSavedEvidence={hasSavedEvidence}
         previewUri={previewUri}
@@ -79,6 +88,9 @@ export function InitialBillSplitCard({
         evidenceError={evidenceError}
         result={scanResult}
         onCapture={onCapture}
+        onCloseCamera={onCloseCamera}
+        onPhotoCaptured={onPhotoCaptured}
+        onCameraError={onCameraError}
         onSelectPhoto={onSelectPhoto}
         onOpenPremium={onOpenPremium}
         onConfirm={onConfirmReceipt}

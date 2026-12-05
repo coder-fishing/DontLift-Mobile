@@ -49,8 +49,7 @@ export function useGroupTerminalLifecycle({
     const isTerminalRoom = snapshot?.status === 'COMPLETED' || snapshot?.status === 'ABORTED' || snapshot?.status === 'CANCELLED';
     if (roomState && snapshot && isTerminalRoom && snapshot.endedAtUtcMs !== null && snapshot.endedAtUtcMs !== undefined
       && !(snapshot.status === 'CANCELLED' && snapshot.startedAtUtcMs === null)
-      && ['live', 'cached'].includes(roomState.kind)
-      && !cleanupInFlight.current.has(snapshot.roomId)) {
+      && ['live', 'cached'].includes(roomState.kind)) {
       const roomId = snapshot.roomId;
       const endedAtUtcMs = snapshot.endedAtUtcMs;
       const shouldShowSummary = shouldNavigateToGroupSummary({
@@ -60,11 +59,16 @@ export function useGroupTerminalLifecycle({
         isRoomMember: snapshot.members.some(member => member.uid === uid),
       });
       const ownMember = snapshot.members.find(member => member.uid === uid);
+      // Danh sách thành viên có thể về sau trạng thái COMPLETED. Kiểm tra lại
+      // khi còn ở màn hình phiên, kể cả khi việc dọn SQLite đã bắt đầu.
+      const cleanupStarted = cleanupInFlight.current.has(roomId);
+      if (shouldShowSummary && (!cleanupStarted || currentScreen === '06-group-active' || currentScreen === '05-group-lobby')) {
+        setCurrentScreen('13-group-summary');
+      }
+      if (cleanupStarted) return;
       const earlyExitCutoffUtcMs = ownMember?.status === 'EARLY_EXIT' ? ownMember.earlyExitAtUtcMs : null;
       const startedAtUtcMs = snapshot.startedAtUtcMs;
       cleanupInFlight.current.add(roomId);
-      // Firestore remains the source for Summary; local projection is best-effort.
-      if (shouldShowSummary) setCurrentScreen('13-group-summary');
       void (async () => {
         try {
           await captureWork.current.get(roomId)?.waitForIdle();

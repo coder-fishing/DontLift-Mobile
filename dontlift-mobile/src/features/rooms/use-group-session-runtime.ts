@@ -133,12 +133,13 @@ export function useGroupSessionRuntime({
       return drainWork;
     };
 
-    // Buffer AppState changes while SQLite and the detector initialize.
+    // Theo dõi chuyển nền/foreground; giữ lại sự kiện trong lúc SQLite và bộ phát hiện đang khởi tạo.
     const appStateSubscription = AppState.addEventListener('change', state => {
       const wasActive = latestStartupState === 'active';
       latestStartupState = state;
       const observedAt = backgroundRecovery.captureTime();
       if (lifecycleController && lifecycleReady) {
+        // Gửi mốc lifecycle vào bộ phục hồi; khi foreground trở lại, tiếp tục đồng bộ vi phạm đang chờ.
         void workTracker.track(lifecycleController.handleChangeAt(state, observedAt)).catch(() => undefined);
         if (state === 'active') {
           void drain();
@@ -149,10 +150,22 @@ export function useGroupSessionRuntime({
       }
     });
 
+    async function retryBusy<T>(operation: () => Promise<T>): Promise<T> {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await operation();
+        } catch (error) {
+          if (disposed || attempt >= 5 || !/database (?:table )?is (?:locked|busy)|SQLITE_BUSY|SQLITE_LOCKED/i.test(String(error))) throw error;
+          await new Promise(resolve => setTimeout(resolve, 80 * 2 ** attempt));
+          if (disposed) throw error;
+        }
+      }
+    }
     const initialization = (async () => {
       try {
-        const db = await getLocalDatabase();
-        await db.runAsync(
+        const db = await retryBusy(() => getLocalDatabase());
+        if (disposed) return;
+        await retryBusy(() => db.runAsync(
           `INSERT INTO sessions (id, user_id, mode, status, duration_seconds, started_at, completed_at, synced_at)
            VALUES (?, ?, 'GROUP', 'ACTIVE', 0, ?, NULL, NULL)
            ON CONFLICT(id) DO UPDATE SET
@@ -163,8 +176,9 @@ export function useGroupSessionRuntime({
              completed_at = NULL,
              synced_at = NULL`,
           roomId, userId, new Date(startedAtUtcMs).toISOString(),
-        );
-        const state = await controller.initialize();
+        ));
+        if (disposed) return;
+        const state = await retryBusy(() => controller.initialize());
         if (disposed) return;
         setDetection(state);
         lastDetectionState = state;
@@ -221,7 +235,8 @@ export function useGroupSessionRuntime({
         lifecycleReady = true;
         void drain();
         void refreshPending();
-      } catch {
+      } catch (error) {
+        if (!disposed) console.warn('[group-session] startup failed', error);
         if (!disposed) setDetection(current => ({ ...current, persistenceError: 'Could not load this room’s local violation history.' }));
       }
     })();

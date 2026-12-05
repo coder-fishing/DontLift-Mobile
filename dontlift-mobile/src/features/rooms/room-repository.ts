@@ -124,7 +124,8 @@
   }
 
   function defaultRandomPin(): string {
-    // Sinh từ nguồn ngẫu nhiên của hệ điều hành và loại phần dư để mỗi PIN có xác suất ngang nhau.
+    // expo-crypto lấy byte ngẫu nhiên bảo mật từ hệ điều hành, không lấy từ ID/serial thiết bị.
+    // Đổi thành PIN 8 chữ số và loại phần dư để phân bố đều; vẫn có thể trùng PIN đã giữ trên Firestore.
     const limit = Math.floor(0x1_0000_0000 / 100_000_000) * 100_000_000;
     while (true) {
       const bytes = getRandomBytes(4);
@@ -347,6 +348,8 @@
               violationDurationSeconds: 0, joinedAt: timestamp, earlyExitAt: null,
               syncedThroughAt: null, syncAcknowledgedAt: null,
             });
+            // Chống trùng mã phòng: Rules chỉ cho tạo mới roomPins/{pin}, cấm ghi đè PIN đã tồn tại.
+            // Nếu PIN trùng, toàn bộ transaction bị từ chối; hiện chưa tự sinh PIN khác để thử lại.
             transaction.set(pinRef, { roomId, hostId: uid, createdAt: timestamp });
             transaction.set(usageRef, {
               bucketStart, count: nextCount, lastRequestId: requestId, updatedAt: timestamp,
@@ -404,6 +407,8 @@
         const memberRef = doc(dependencies.firestore, 'rooms', command.roomId, 'members', actor.uid);
         try {
           // Transaction online-only: Rules kiểm tra membership Host và giờ server trước khi đổi lifecycle.
+          // Tránh xung đột Start và Join cùng lúc: cả hai transaction đọc/ghi cùng roomRef.
+          // Nếu Join commit trước, Firestore retry Start để đọc lại participantCount mới.
           const result = await runTransaction(dependencies.firestore, async transaction => {
             const [roomSnapshot, memberSnapshot] = await Promise.all([
               transaction.get(roomRef), transaction.get(memberRef),
@@ -419,6 +424,7 @@
               return { version: 1 as const, roomId: command.roomId, requestId: command.requestId, status: 'ACTIVE' as const };
             }
             if (room.status !== 'WAITING') throw new RoomStartError('failed-precondition');
+            // Start chuyển WAITING -> ACTIVE; luồng Join và Rules chỉ nhận người mới khi còn WAITING.
             transaction.update(roomRef, {
               status: 'ACTIVE', startedAt: serverTimestamp(), updatedAt: serverTimestamp(),
               lastStartRequestId: command.requestId,
@@ -452,6 +458,8 @@
         try {
           const receiptRef = doc(dependencies.firestore, 'users', uid, 'commandReceipts', requestId);
           const reservationRef = doc(dependencies.firestore, 'roomPins', pin);
+          // Tránh xung đột Join và Start cùng lúc: nếu Start commit trước, transaction Join
+          // đọc lại phòng ACTIVE khi retry và bị chặn bởi điều kiện chỉ cho Join lúc WAITING.
           const outcome = await runTransaction(dependencies.firestore, async (transaction): Promise<{
             roomId: string; hostUid: string; participantCount: number; alreadyMember: boolean;
           }> => {
@@ -488,8 +496,10 @@
             const room = roomSnapshot.data();
             if (room.pin !== pin) throw new RoomJoinError('not-found');
             if (memberSnapshot.exists()) {
+              // Thành viên đã có trong roster được nhận diện lại, không tạo thêm membership.
               return { roomId, hostUid: String(room.hostId), participantCount: Number(room.participantCount), alreadyMember: true };
             }
+            // Người mới nhập đúng PIN vẫn bị chặn nếu phòng đã Start hoặc đã kết thúc.
             if (room.status !== 'WAITING') throw new RoomJoinError('failed-precondition');
             const hostUid = room.hostId;
             if (typeof hostUid !== 'string') throw new RoomJoinError('not-found');
