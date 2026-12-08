@@ -2,12 +2,13 @@ import { onAuthStateChanged } from 'firebase/auth';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 import { createFirebaseAuthSessionController, getConfiguredFirebaseRuntime } from './firebase-adapters';
-import type { AuthSessionResult, AuthSessionState } from './auth-session-controller';
+import { PASSWORD_RESET_UNAVAILABLE_MESSAGE, type AuthSessionResult, type AuthSessionState, type PasswordResetResult } from './auth-session-controller';
 import type { RegistrationUser, RegistrationProfile } from './auth-controller';
 
 interface AuthSessionContextValue {
   state: AuthSessionState;
   signIn(email: string, password: string): Promise<AuthSessionResult>;
+  requestPasswordReset(email: string): Promise<PasswordResetResult>;
   refreshProfile(): Promise<AuthSessionResult>;
   acceptCanonicalProfile(profile: RegistrationProfile): boolean;
   signOut(): Promise<{ kind: 'signed-out' } | { kind: 'failed'; message: string }>;
@@ -52,6 +53,9 @@ export function AuthSessionProvider({ children }: React.PropsWithChildren) {
 
   // Listener profile có thể cập nhật state liên tục; giữ actions ổn định để không subscribe vòng lặp.
   const actions = useMemo<Omit<AuthSessionContextValue, 'state'>>(() => ({
+    requestPasswordReset: (email) => controller
+      ? controller.requestPasswordReset(email)
+      : Promise.resolve({ kind: 'failed', reason: 'unavailable', message: PASSWORD_RESET_UNAVAILABLE_MESSAGE }),
     signIn: (email, password) => controller
       ? controller.signIn(email, password)
       : Promise.resolve({ kind: 'failed', message: unavailableMessage }),

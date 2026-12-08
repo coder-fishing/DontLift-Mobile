@@ -10,6 +10,7 @@ const mockConnectFirestore = jest.fn();
 const mockGetFunctions = jest.fn(() => mockFunctions);
 const mockConnectFunctions = jest.fn();
 const mockRead = jest.fn();
+const mockSendPasswordResetEmail = jest.fn();
 const development = { platform: 'android', isDevelopment: true, developmentProjectId: 'dontlift-test-development', apiKey: 'test-api', appId: 'test-app', authDomain: 'test.firebaseapp.com' };
 let sdk: typeof import('../src/features/auth/firebase-adapters');
 
@@ -19,7 +20,7 @@ beforeEach(() => {
   mockAuth.currentUser = null;
   mockRead.mockResolvedValue({});
   jest.doMock('firebase/app', () => ({ getApps: () => [], initializeApp: mockInitializeApp }));
-  jest.doMock('firebase/auth', () => ({ connectAuthEmulator: mockConnectAuth }));
+  jest.doMock('firebase/auth', () => ({ connectAuthEmulator: mockConnectAuth, sendPasswordResetEmail: mockSendPasswordResetEmail }));
   jest.doMock('../src/features/auth/firebase-auth-client', () => ({ initializeFirebaseAuth: mockInitializeAuth }));
   jest.doMock('firebase/firestore', () => ({
     getFirestore: mockGetFirestore, connectFirestoreEmulator: mockConnectFirestore,
@@ -30,6 +31,15 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.useRealTimers());
+
+test('gửi reset bằng Auth instance hiện tại và không cấu hình redirect riêng', async () => {
+  const runtime = sdk.initializeFirebaseRuntime(development);
+  const controller = sdk.createFirebaseAuthSessionController(runtime);
+  await expect(controller.requestPasswordReset('  demo@example.com  ')).resolves.toMatchObject({ kind: 'accepted' });
+  expect(mockSendPasswordResetEmail).toHaveBeenCalledTimes(1);
+  expect(mockSendPasswordResetEmail).toHaveBeenCalledWith(mockAuth, 'demo@example.com');
+  expect(mockRead).not.toHaveBeenCalled();
+});
 
 test('validates configuration before constructing SDK clients', () => {
   expect(() => sdk.initializeFirebaseRuntime({ ...development, developmentProjectId: '' })).toThrow('project');

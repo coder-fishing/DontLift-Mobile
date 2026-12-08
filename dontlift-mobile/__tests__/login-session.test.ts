@@ -35,6 +35,7 @@ function setup() {
       return currentUser;
     },
     async signOut() { currentUser = null; },
+    async sendPasswordResetEmail(_email: string) {},
   };
   const profiles = {
     async get(uid: string) { return localProfiles.get(uid) ?? null; },

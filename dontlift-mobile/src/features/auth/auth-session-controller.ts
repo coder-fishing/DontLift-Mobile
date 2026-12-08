@@ -1,4 +1,12 @@
 import type { RegistrationProfile, RegistrationUser } from './auth-controller';
+import { isValidEmail } from './auth-validation';
+
+export const PASSWORD_RESET_ACCEPTED_MESSAGE = 'Nếu email này đã được đăng ký, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu. Hãy kiểm tra cả thư mục spam.';
+export const PASSWORD_RESET_UNAVAILABLE_MESSAGE = 'Dịch vụ đặt lại mật khẩu tạm thời không khả dụng. Vui lòng thử lại.';
+
+export type PasswordResetResult =
+  | { kind: 'accepted'; message: string }
+  | { kind: 'failed'; reason: 'invalid-email' | 'network' | 'too-many-requests' | 'unavailable'; message: string };
 
 export type AuthSessionState =
   | { kind: 'loading' }
@@ -16,6 +24,7 @@ export interface AuthSessionAuthPort {
   getCurrentUser(): RegistrationUser | null;
   signIn(email: string, password: string): Promise<RegistrationUser>;
   signOut(): Promise<void>;
+  sendPasswordResetEmail(email: string): Promise<void>;
 }
 
 export interface AuthSessionProfilePort {
@@ -112,6 +121,29 @@ export function createAuthSessionController(
 
   return {
     getState: () => state,
+    async requestPasswordReset(email: string): Promise<PasswordResetResult> {
+      const normalizedEmail = email.trim();
+      if (!isValidEmail(normalizedEmail)) {
+        return { kind: 'failed', reason: 'invalid-email', message: 'Nhập địa chỉ email hợp lệ.' };
+      }
+      try {
+        await auth.sendPasswordResetEmail(normalizedEmail);
+        return { kind: 'accepted', message: PASSWORD_RESET_ACCEPTED_MESSAGE };
+      } catch (error) {
+        const code = normalizedErrorCode(error);
+        if (code === 'user-not-found') return { kind: 'accepted', message: PASSWORD_RESET_ACCEPTED_MESSAGE };
+        if (code === 'invalid-email') {
+          return { kind: 'failed', reason: 'invalid-email', message: 'Nhập địa chỉ email hợp lệ.' };
+        }
+        if (code === 'network-request-failed' || code === 'unavailable' || code === 'timeout') {
+          return { kind: 'failed', reason: 'network', message: 'Không thể kết nối. Kiểm tra mạng rồi thử lại.' };
+        }
+        if (code === 'too-many-requests') {
+          return { kind: 'failed', reason: 'too-many-requests', message: 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng chờ rồi thử lại.' };
+        }
+        return { kind: 'failed', reason: 'unavailable', message: PASSWORD_RESET_UNAVAILABLE_MESSAGE };
+      }
+    },
     subscribe(listener: (next: AuthSessionState) => void) {
       listeners.add(listener);
       listener(state);

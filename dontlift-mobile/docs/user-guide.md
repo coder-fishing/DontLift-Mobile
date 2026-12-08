@@ -5,6 +5,7 @@ Ngày đối chiếu: 16/11/2026. Hướng dẫn dựa trên màn hình và hợ
 ## Mục lục
 
 - [Chuẩn bị](#chuẩn-bị)
+- [Quên mật khẩu](#quên-mật-khẩu)
 - [Tập trung cá nhân](#tập-trung-cá-nhân)
 - [Tập trung cùng nhóm](#tập-trung-cùng-nhóm)
 - [Hóa đơn và thanh toán](#hóa-đơn-và-thanh-toán)
@@ -15,6 +16,26 @@ Ngày đối chiếu: 16/11/2026. Hướng dẫn dựa trên màn hình và hợ
 Đăng ký hoặc đăng nhập bằng tài khoản của bạn. Cho phép quyền cần thiết khi ứng dụng yêu cầu. Mở phần chẩn đoán phần cứng nếu cảm biến chưa sẵn sàng.
 
 Đặt điện thoại trên mặt phẳng ổn định. Hệ điều hành có thể giới hạn việc theo dõi khi ứng dụng chuyển nền hoặc bị đóng.
+
+## Quên mật khẩu
+
+1. Ở tab Sign In trên mobile, chọn **Quên mật khẩu?**. Tính năng này không nằm trong màn hình đăng ký hoặc hoàn thiện hồ sơ.
+2. Nhập email đã dùng để đăng ký rồi chọn **Gửi liên kết**. Email đang nhập ở màn hình đăng nhập được điền sẵn; kiểm tra lại trước khi gửi.
+3. Nếu yêu cầu được tiếp nhận, ứng dụng hiển thị cùng thông báo cho cả địa chỉ đã đăng ký và địa chỉ không có tài khoản: “Nếu email này đã được đăng ký, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu. Hãy kiểm tra cả thư mục spam.” Thông báo này không xác nhận thư đã đến hộp thư.
+4. Mở email, tự đặt mật khẩu mới trên trang Firebase, sau đó quay lại DontLift để đăng nhập. Không chia sẻ mật khẩu hoặc liên kết reset.
+5. Nếu link hết hạn hoặc đã sử dụng, yêu cầu một link mới. Có thể sửa email hoặc chọn **Gửi lại liên kết** sau khi yêu cầu trước hoàn tất.
+
+Khi đang gửi, ô email và nút gửi được khóa để tránh yêu cầu trùng. **Quay lại đăng nhập** hoặc nút Back trên Android đóng form; thao tác này không thu hồi email mà Firebase đã nhận xử lý. Dữ liệu đăng nhập trước đó được giữ lại. Lỗi kết nối cho phép thử lại; nếu gửi quá nhiều yêu cầu, chờ trước khi gửi tiếp.
+
+### Cấu hình và kiểm thử dành cho nhóm
+
+- Dùng đúng project Firebase đang cấu hình cho mobile và kiểm tra Email/Password provider đã bật.
+- Trong Firebase Console, mở Authentication → Templates → Password reset; kiểm tra tên ứng dụng, địa chỉ người gửi, ngôn ngữ và trang xử lý mặc định. Không cần thêm backend, Firestore Rules hoặc URL tiếp tục cho luồng này.
+- Môi trường emulator không gửi thư thật. Test tự động dùng fake/mock, không xác nhận khả năng nhận email ngoài thực tế.
+- Sau khi có sự cho phép, người kiểm thử dùng một tài khoản thử nghiệm để yêu cầu email, kiểm tra hộp thư và spam, tự đặt mật khẩu mới rồi xác nhận đăng nhập bằng mật khẩu mới được và mật khẩu cũ bị từ chối. Không đưa link, mật khẩu hoặc token vào log/báo cáo.
+- Chức năng chỉ yêu cầu gửi email, không cấp quyền admin hoặc sửa hồ sơ người dùng. Web admin giữ nguyên luồng hiện tại.
+
+Luồng reset mobile được người dùng duyệt ngày 08/12/2026, bổ sung sau phạm vi MVP ban đầu.
 
 ## Tập trung cá nhân
 

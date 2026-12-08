@@ -30,7 +30,8 @@
   - Firebase JS SDK automatically handles silent token refresh in the background prior to expiry without interrupting active sessions.
 
 ### 1.2 Authentication Lifecycle & Scope Boundaries
-- **MVP Exclusions:** Password reset email flow, email verification enforcement, account deletion self-service.  
+- **MVP Exclusions (original scope):** Password reset email flow, email verification enforcement, account deletion self-service.
+- **Approved update (08/12/2026):** Mobile adds self-service password reset using the existing Firebase Auth instance and Firebase-hosted reset page. No new backend, deep link, profile write or admin role change. See [user guide](user-guide.md#quên-mật-khẩu) and [implementation plan](superpowers/plans/2026-12-08-mobile-password-reset.md). Email verification enforcement and account deletion remain excluded.
 - **Deferred Auth Features (Post-MVP v1.1):** Social Login via Google, Facebook, and Apple authentication providers is explicitly deferred to Post-MVP v1.1 (documented in PRD Section 10). Social login components are not built during MVP.
 
 ---
